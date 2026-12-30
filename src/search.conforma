@@ -2,6 +2,7 @@
 // learned potential; what is left is the best of those that differ.
 import "std:list" as list;
 import "crystal.conforma";
+import "neighbours.conforma";
 import "potential.conforma";
 import "relax.conforma";
 import "chance.conforma";
@@ -17,13 +18,26 @@ const SWOLLEN = 1.3;
 // eV for an atom: a crystal that falls by less from where DFT saw it is still the one DFT saw.
 const TOLD = 0.002;
 
+// How many hydrogens each atom holds.
+private def hydrogens(c: Crystal) -> List<Int> {
+  return list.collect(bonds(c, 1.2), fn(around: List<Bond>) => len(list.keep(around, fn(b: Bond) => b.species == 0)));
+}
+
+// Whether `end` is still the crystal it began as: not come apart, and every hydrogen on its own oxygen.
+private def whole(start: Crystal, end: Crystal) -> Bool {
+  return end.volume() < SWOLLEN * start.volume() && hydrogens(end) == hydrogens(start);
+}
+
 // One crystal of a search, or None when the chance made none that holds together.
 private def settled_one(p: Potential, m: Monomials, made: Option<Crystal>) -> Option<Frame> {
   let c = try made;
   let rough = relax(p, m, c, 0.05, LONGEST);
+  if (!whole(c, rough.frame.crystal)) {
+    return None;
+  }
   // The cell may have become a skew one, whose first frame is far: begin again from where it is.
   let r = relax(p, m, rough.frame.crystal, CALM, LONGEST);
-  if (!r.settled || r.frame.crystal.volume() > SWOLLEN * c.volume()) {
+  if (!r.settled || !whole(c, r.frame.crystal)) {
     return None;
   }
   return Some(r.frame);
