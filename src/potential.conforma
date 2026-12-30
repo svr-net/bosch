@@ -302,6 +302,7 @@ def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
       push_bond(b, i, [0.5 * slope * b.u[0], 0.5 * slope * b.u[1], 0.5 * slope * b.u[2]], inout sum);
     }
   }
+  hold(c, around, inout sum);
   let volume = c.volume();
   for k in 0 .. 9 {
     sum.stress[k] /= volume;

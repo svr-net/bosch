@@ -1,6 +1,6 @@
 // A crystal as ions: point charges, by Ewald's sum, in hard shells. This is the backbone of the learned
 // potential. It is right about what the learned part does not see: far away, that charges attract; close
-// by, that ions do not go through each other and that a water stays one. So a crystal unlike any the potential was fitted to still
+// by, that ions do not go through each other. So a crystal unlike any the potential was fitted to still
 // behaves as a crystal.
 import "crystal.conforma";
 import "neighbours.conforma";
@@ -140,8 +140,8 @@ def coulomb(c: Crystal, around: List<List<Bond>>) -> Measured {
 }
 
 // A crystal here is made of waters, hydroxides and oxides: every hydrogen has one oxygen within HELD, and
-// is at least FREE from any other. Springs of HOLD see to that.
-private def hold(c: Crystal, around: List<List<Bond>>, inout sum: Measured) {
+// is at least FREE from any other. Springs of HOLD see to that in a search; they are no part of a fit.
+def hold(c: Crystal, around: List<List<Bond>>, inout sum: Measured) {
   for i in 0 .. c.size() {
     if (species_of(c.kinds[i]) != 0) {
       continue;
@@ -174,7 +174,7 @@ private def spring(b: Bond, i: Int, by: Float, inout sum: Measured) {
   push_bond(b, i, [slope * b.u[0], slope * b.u[1], slope * b.u[2]], inout sum);
 }
 
-// The same of its charges, `strength` times as strong as above, of its shells and of what holds its hydrogens.
+// The same of its charges, `strength` times as strong as above, and of its shells.
 def ions(c: Crystal, around: List<List<Bond>>, strength: Float) -> Measured {
   var sum = coulomb(c, around);
   sum.energy *= strength;
@@ -190,6 +190,5 @@ def ions(c: Crystal, around: List<List<Bond>>, strength: Float) -> Measured {
       push_bond(b, i, [slope * b.u[0], slope * b.u[1], slope * b.u[2]], inout sum);
     }
   }
-  hold(c, around, inout sum);
   return sum;
 }

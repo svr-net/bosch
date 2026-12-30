@@ -28,7 +28,9 @@ def main() {
   let shared = fn(x: Float) -> Float {
     let c = Crystal("shared", [15, 0, 0, 0, 15, 0, 0, 0, 15], [1, 1, 0], [0, 0, 0, 2.5, 0, 0, x, 0, 0]);
     let around = bonds(c, REACH);
-    return ions(c, around, 0.0).energy - 0.5 * SHELL * 2.0 * (exp((1.6 - x) / SOFT) + exp((x - 0.9) / SOFT) + exp(0.2 / SOFT));
+    var held = Measured(0.0, [0, 0, 0, 0, 0, 0, 0, 0, 0], [0.0; 9]);
+    hold(c, around, inout held);
+    return held.energy;
   };
   assert(abs(shared(1.0)) < 1e-6, "nothing holds a hydrogen in its place: " + str(shared(1.0)));
   assert(shared(1.25) > 2.0, "it does not go over: " + str(shared(1.25)));
