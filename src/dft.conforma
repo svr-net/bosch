@@ -41,11 +41,11 @@ def pw_input(c: Crystal, s: Settings) -> String {
       }
     }
   }
-  var out = "&control\n calculation='" + s.task + "', pseudo_dir='/pseudo', outdir='./tmp', disk_io='none',\n" + " tprnfor=.true., tstress=.true., nstep=" + str(s.steps) + ", etot_conv_thr=2d-5, forc_conv_thr=4d-4\n/\n" + "&system\n ibrav=0, nat=" + str(c.size()) + ", ntyp=" + str(len(present)) + ", ecutwfc=" + fixed(s.cutoff, 1) + ", ecutrho=" + fixed(5.0 * s.cutoff, 1) + ", occupations='fixed',\n input_dft='" + s.functional + "'";
+  var out = "&control\n calculation='" + s.task + "', pseudo_dir='/pseudo', outdir='./tmp', disk_io='none',\n" + " tprnfor=.true., tstress=.true., nstep=" + str(s.steps) + ", etot_conv_thr=1d-4, forc_conv_thr=1d-3\n/\n" + "&system\n ibrav=0, nat=" + str(c.size()) + ", ntyp=" + str(len(present)) + ", ecutwfc=" + fixed(s.cutoff, 1) + ", ecutrho=" + fixed(5.0 * s.cutoff, 1) + ", occupations='fixed',\n input_dft='" + s.functional + "'";
   if (s.d3 > 0) {
     out += ", vdw_corr='dft-d3', dftd3_version=" + str(s.d3);
   }
-  out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.7, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.3\n/\nATOMIC_SPECIES\n";
+  out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.7, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.5\n/\nATOMIC_SPECIES\n";
   for k in present {
     out += ELEMENTS[k] + " 1.0 " + PSEUDO[k] + ".uspp.F.UPF\n";
   }
