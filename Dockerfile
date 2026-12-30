@@ -10,7 +10,7 @@ FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b07
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ cmake make \
  && rm -rf /var/lib/apt/lists/*
-ADD https://github.com/svr-net/conforma.git#738c11016434572a6925f3c620cff39ed8767284 /conforma
+ADD https://github.com/svr-net/conforma.git#d5a5bcff0364fe45a4e53b1dbb4c38f8357f35dc /conforma
 RUN cmake -S /conforma -B /build -DCMAKE_BUILD_TYPE=Release -DCONFORMA_TESTS=OFF > /dev/null \
  && cmake --build /build -j"$(nproc)" > /dev/null \
  && cmake --install /build --prefix /opt/conforma > /dev/null \
