@@ -1,0 +1,127 @@
+// Moves the atoms and the cell of a crystal downhill on a potential until nothing pulls any more.
+//
+// One vector holds everything that moves: the positions in the frame of the first cell, and how that
+// frame is bent (3 x 3, times the number of atoms, so that a step of it moves an atom about as far as a
+// step of its position does). The steps are L-BFGS steps, none longer than STRIDE for any atom.
+import "crystal.conforma";
+import "potential.conforma";
+
+const STRIDE = 0.2;
+// angstrom
+const MEMORY = 24;
+
+// steps the curvature is told from
+private struct Step {
+  s: Vec,
+  y: Vec,
+  rho: Float,
+}
+
+struct Relaxed {
+  frame: Frame,
+  steps: Int,
+  settled: Bool,
+}
+
+private def bend_of(x: Vec, n: Int) -> Array<Float, 9> {
+  var out: Array<Float, 9> = [0.0; 9];
+  for k in 0 .. 9 {
+    out[k] = x[3 * n + k] / float(n);
+  }
+  return out;
+}
+
+private def bent(first: Crystal, x: Vec) -> Crystal {
+  let bend = bend_of(x, first.size());
+  return Crystal(first.tag, product(first.cell, bend), first.kinds, transformed(slice(x, 0, 3 * first.size()), bend));
+}
+
+private def transposed(m: Array<Float, 9>) -> Array<Float, 9> {
+  return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+}
+
+// The slope of the energy along x.
+private def slope_of(first: Crystal, x: Vec, at: Measured, volume: Float) -> Vec {
+  let n = first.size();
+  let bend = bend_of(x, n);
+  var out: Vec = transformed(at.forces, transposed(bend));
+  out *= -1.0;
+  let g = transposed(product(at.stress, inverse(bend)));
+  for k in 0 .. 9 {
+    append(out, g[k] * volume / float(n));
+  }
+  return out;
+}
+
+private def largest_move(v: Vec) -> Float {
+  var most = 0.0;
+  for i in 0 .. len(v) / 3 {
+    most = max(most, sqrt(v[3 * i] * v[3 * i] + v[3 * i + 1] * v[3 * i + 1] + v[3 * i + 2] * v[3 * i + 2]));
+  }
+  return most;
+}
+
+// Until the largest force is below `calm` (eV/angstrom), or `most` steps. A crystal that flies apart or
+// falls into itself is given back as it was then, not settled.
+def relax(p: Potential, m: Monomials, first: Crystal, calm: Float, most: Int) -> Relaxed {
+  let n = first.size();
+  var x: Vec = first.pos;
+  for k in 0 .. 9 {
+    if (k % 4 == 0) {
+      append(x, float(n));
+    } else {
+      append(x, 0.0);
+    }
+  }
+  var now = first;
+  var at = p.of(m, now);
+  var g = slope_of(first, x, at, now.volume());
+  var past: List<Step> = [];
+  let room = first.volume();
+  for step in 0 .. most {
+    if (largest_move(g) < calm) {
+      return Relaxed(Frame(now, at), step, true);
+    }
+    var d = g * -1.0;
+    var shares: List<Float> = [];
+    for i in 0 .. len(past) {
+      let k = len(past) - 1 - i;
+      let share = past[k].rho * dot(past[k].s, d);
+      append(shares, share);
+      d -= past[k].y * share;
+    }
+    if (len(past) > 0) {
+      let last = len(past) - 1;
+      d *= 1.0 / (past[last].rho * dot(past[last].y, past[last].y));
+    } else {
+      d *= 0.015;
+    }
+    for k in 0 .. len(past) {
+      let back = past[k].rho * dot(past[k].y, d);
+      d += past[k].s * (shares[len(past) - 1 - k] - back);
+    }
+    if (dot(d, g) > 0.0) {
+      d = g * -0.015;
+      past = [];
+    }
+    d *= min(1.0, STRIDE / max(largest_move(d), 1e-12));
+    x += d;
+    now = bent(first, x);
+    let volume = now.volume();
+    if (!(volume > 0.4 * room && volume < 2.5 * room) || plane_gap(now.cell, 0) < 1.8 || plane_gap(now.cell, 1) < 1.8 || plane_gap(now.cell, 2) < 1.8) {
+      return Relaxed(Frame(now, at), step, false);
+    }
+    at = p.of(m, now);
+    let next = slope_of(first, x, at, volume);
+    let y = next - g;
+    let sy = dot(d, y);
+    if (sy > 1e-10) {
+      if (len(past) == MEMORY) {
+        past = slice(past, 1, MEMORY);
+      }
+      append(past, Step(d, y, 1.0 / sy));
+    }
+    g = next;
+  }
+  return Relaxed(Frame(now, at), most, false);
+}

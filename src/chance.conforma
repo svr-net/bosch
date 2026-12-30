@@ -1,0 +1,55 @@
+// Numbers by chance, the same for the same seed (SplitMix64).
+struct Chance {
+  now: U64,
+}
+
+def Chance.new(seed: Int) -> Chance {
+  var c = Chance(u64(seed) * 0x9e3779b97f4a7c15 + 0x2545f4914f6cdd1d);
+  let _ = c.real();
+  return c;
+}
+
+// From 0 up to, not including, 1.
+def Chance.real(inout c: Chance) -> Float {
+  c.now += 0x9e3779b97f4a7c15;
+  var z = c.now;
+  z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9;
+  z = (z ^ z >> 27) * 0x94d049bb133111eb;
+  z = z ^ z >> 31;
+  return float(int(z >> 11)) / 9007199254740992.0;
+}
+
+def Chance.between(inout c: Chance, lo: Float, hi: Float) -> Float {
+  let x = c.real();
+  return lo + (hi - lo) * x;
+}
+
+def Chance.three(inout c: Chance, lo: Float, hi: Float) -> Vec {
+  var out: Vec = [];
+  for k in 0 .. 3 {
+    let x = c.between(lo, hi);
+    append(out, x);
+  }
+  return out;
+}
+
+// One of 0 .. n.
+def Chance.below(inout c: Chance, n: Int) -> Int {
+  let x = c.real();
+  return int(x * float(n));
+}
+
+// By the normal curve, about 0, one wide.
+def Chance.normal(inout c: Chance) -> Float {
+  let u = c.real();
+  let v = c.real();
+  return sqrt(-2.0 * log(1.0 - u)) * cos(2.0 * pi * v);
+}
+
+// A direction, every one as likely.
+def Chance.direction(inout c: Chance) -> Array<Float, 3> {
+  let z = c.between(-1.0, 1.0);
+  let turn = c.between(0.0, 2.0 * pi);
+  let r = sqrt(1.0 - z * z);
+  return [r * cos(turn), r * sin(turn), z];
+}

@@ -1,0 +1,72 @@
+// The potential's forces and stress are the slopes of its energy, and it does not see which way a
+// crystal is turned, which atom comes first, or which image of an atom is written down.
+import "../src/crystal.conforma";
+import "../src/potential.conforma";
+
+// Numbers from 0 to 1 that look random, the same on every run.
+def noise(seed: Int) -> Float {
+  let x = sin(float(seed) * 12.9898) * 43758.5453;
+  return x - floor(x);
+}
+
+def made_up(seed: Int) -> Frame {
+  var c = Crystal("t", [6.1, 0.3, 0.1, -0.4, 5.2, 0.2, 0.5, 0.1, 5.7], [0, 0, 1, 2, 3, 0, 0, 1, 2, 3], []);
+  var forces: List<Float> = [];
+  for i in 0 .. 30 {
+    append(c.pos, 6.0 * noise(100 * seed + i));
+    append(forces, noise(100 * seed + 50 + i) - 0.5);
+  }
+  for k in 0 .. 9 {
+    c.cell[k] += 0.4 * noise(100 * seed + 90 + k);
+  }
+  return Frame(c, Measured(noise(seed), forces, [0.0; 9]));
+}
+
+def near(name: String, a: Float, b: Float, most: Float) {
+  assert(abs(a - b) <= most, name + ": " + str(a, 10) + " is not " + str(b, 10));
+}
+
+def main() {
+  var frames: List<Frame> = [];
+  for seed in 0 .. 6 {
+    append(frames, made_up(seed));
+  }
+  let p = fit(frames, Trust(0.01, 0.1, 0.01), 12);
+  let m = monomials();
+  let c = made_up(9).crystal;
+  let here = p.of(m, c);
+  let h = 1e-4;
+  for k in 0 .. 30 {
+    var plus = c;
+    var minus = c;
+    plus.pos[k] += h;
+    minus.pos[k] -= h;
+    near("force " + str(k), here.forces[k], (p.of(m, minus).energy - p.of(m, plus).energy) / (2.0 * h), 1e-5);
+  }
+  for a in 0 .. 3 {
+    for b in 0 .. 3 {
+      var ends: Array<Float, 2> = [0.0; 2];
+      for side in 0 .. 2 {
+        var strain: Array<Float, 9> = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        strain[3 * b + a] += h * float(1 - 2 * side);
+        var bent = c;
+        bent.cell = product(c.cell, strain);
+        bent.pos = transformed(c.pos, strain);
+        ends[side] = p.of(m, bent).energy;
+      }
+      near("stress " + str(a) + str(b), here.stress[3 * a + b], (ends[0] - ends[1]) / (2.0 * h) / c.volume(), 1e-6);
+    }
+  }
+  let turn: Array<Float, 9> = [0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6];
+  var other = c;
+  other.cell = product(c.cell, turn);
+  other.pos = transformed(c.pos, turn);
+  near("turned", p.of(m, other).energy, here.energy, 1e-9);
+  other = c;
+  for k in 0 .. 3 {
+    other.pos[k] = c.pos[15 + k] + c.cell[k] - 2.0 * c.cell[6 + k];
+    other.pos[15 + k] = c.pos[k];
+  }
+  near("swapped and moved", p.of(m, other).energy, here.energy, 1e-9);
+  print("the potential's slopes and symmetries hold");
+}

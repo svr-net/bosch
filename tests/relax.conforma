@@ -1,0 +1,29 @@
+// A relaxed crystal has no force and no stress left, and lies no higher than it began.
+import "../src/crystal.conforma";
+import "../src/potential.conforma";
+import "../src/relax.conforma";
+
+// Two kinds of atom that like to be 2.6 angstrom apart: the weights of one pair by hand.
+def main() {
+  var pair: List<Float> = [];
+  for k in 0 .. PAIR_TERMS {
+    append(pair, 0.0);
+  }
+  let at = pair_of(2, 3) * STEPS;
+  pair[at + 3] = 1.5;
+  pair[at + 5] = -1.0;
+  let p = Potential(0.0, [1.5; 10], [[], [], [], []], [[], [], [], []], [[], [], [], []], pair);
+  let c = Crystal("t", [5.4, 0.2, 0.0, 0.1, 5.0, 0.0, 0.0, 0.3, 5.5], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0.1, 2.6, 2.7, 2.7, 0, 2.6, 2.6, 2.7, 0.1, 2.7, 0, 0, 0, 2.5, 0.2, 0, 0.2, 2.6, 2.7, 2.7, 2.8]);
+  let m = monomials();
+  let r = relax(p, m, c, 0.001, 500);
+  assert(r.settled, "it settles");
+  assert(r.frame.measured.energy < p.of(m, c).energy, "it goes down");
+  let end = p.of(m, r.frame.crystal);
+  for f in end.forces {
+    assert(abs(f) < 0.002, "no force is left: " + str(f));
+  }
+  for s in end.stress {
+    assert(abs(s) < 0.0005, "no stress is left: " + str(s));
+  }
+  print("relaxing ends where nothing pulls, after", r.steps, "steps");
+}

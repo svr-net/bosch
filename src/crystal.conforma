@@ -1,0 +1,219 @@
+// A periodic crystal, and the extended XYZ text it is read from and written to.
+//
+// Lengths are in angstrom, energies in eV, forces in eV/angstrom. The stress is dE/dstrain over
+// the volume, in eV/angstrom^3, as in the challenge's file. Vectors lie flat: atom i has
+// pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], and row r of the cell is the lattice vector r.
+import "std:text" as txt;
+
+const ELEMENTS = ["H", "O", "Na", "Cl", "Ca", "Zn"];
+
+struct Crystal {
+  tag: String,
+  cell: Array<Float, 9>,
+  kinds: List<Int>,
+  pos: List<Float>,
+}
+
+// What a method says of a crystal.
+struct Measured {
+  energy: Float,
+  forces: Vec,
+  stress: Array<Float, 9>,
+}
+
+struct Frame {
+  crystal: Crystal,
+  measured: Measured,
+}
+
+def Crystal.size(c: Crystal) -> Int {
+  return len(c.kinds);
+}
+
+// "Ca4 Cl8 H8 O4": the elements in the order of the alphabet, with their counts.
+def Crystal.formula(c: Crystal) -> String {
+  var out = "";
+  let alphabetical: List<Int> = [4, 3, 0, 2, 1, 5];
+  for k in alphabetical {
+    var n = 0;
+    for kind in c.kinds {
+      if (kind == k) {
+        n += 1;
+      }
+    }
+    if (n > 0) {
+      if (len(out) > 0) {
+        out += " ";
+      }
+      out += ELEMENTS[k] + str(n);
+    }
+  }
+  return out;
+}
+
+def det(m: Array<Float, 9>) -> Float {
+  return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+}
+
+def inverse(m: Array<Float, 9>) -> Array<Float, 9> {
+  let d = det(m);
+  return [(m[4] * m[8] - m[5] * m[7]) / d, (m[2] * m[7] - m[1] * m[8]) / d, (m[1] * m[5] - m[2] * m[4]) / d, (m[5] * m[6] - m[3] * m[8]) / d, (m[0] * m[8] - m[2] * m[6]) / d, (m[2] * m[3] - m[0] * m[5]) / d, (m[3] * m[7] - m[4] * m[6]) / d, (m[1] * m[6] - m[0] * m[7]) / d, (m[0] * m[4] - m[1] * m[3]) / d];
+}
+
+def product(a: Array<Float, 9>, b: Array<Float, 9>) -> Array<Float, 9> {
+  var out: Array<Float, 9> = [0.0; 9];
+  for i in 0 .. 3 {
+    for j in 0 .. 3 {
+      out[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j];
+    }
+  }
+  return out;
+}
+
+// Rows of vectors times a matrix: Cartesian from fractional with the cell, and back with its inverse.
+def transformed(rows: List<Float>, m: Array<Float, 9>) -> List<Float> {
+  var out: List<Float> = [];
+  for i in 0 .. len(rows) / 3 {
+    let x = rows[3 * i];
+    let y = rows[3 * i + 1];
+    let z = rows[3 * i + 2];
+    for k in 0 .. 3 {
+      append(out, x * m[k] + y * m[3 + k] + z * m[6 + k]);
+    }
+  }
+  return out;
+}
+
+def Crystal.volume(c: Crystal) -> Float {
+  return abs(det(c.cell));
+}
+
+// The distance between the lattice planes that lattice vector r steps over.
+def plane_gap(cell: Array<Float, 9>, r: Int) -> Float {
+  let back = inverse(cell);
+  return 1.0 / sqrt(back[r] * back[r] + back[3 + r] * back[3 + r] + back[6 + r] * back[6 + r]);
+}
+
+// The value of `key=value` or `key="several words"` in the comment line of a frame.
+private def setting(line: String, key: String) -> Option<String> {
+  let at = try txt.find_text(" " + line, " " + key + "=");
+  let from = at + len(key) + 1;
+  if (from < len(line) && slice(line, from, from + 1) == "\"") {
+    let end = try txt.find_from(line, "\"", from + 1);
+    return Some(slice(line, from + 1, end));
+  }
+  return Some(slice(line, from, unwrap_or(txt.find_from(line, " ", from), len(line))));
+}
+
+private def words(line: String) -> List<String> {
+  var out: List<String> = [];
+  for w in txt.split(line, " ") {
+    if (len(w) > 0) {
+      append(out, w);
+    }
+  }
+  return out;
+}
+
+private def number(s: String) -> Result<Float, String> {
+  return match (parse_float(s)) {
+    Some(x) => Ok(x),
+    None => Err("not a number: " + s),
+  };
+}
+
+private def nine(s: String) -> Result<Array<Float, 9>, String> {
+  let parts = words(s);
+  if (len(parts) != 9) {
+    return Err("nine numbers are wanted: " + s);
+  }
+  var out: Array<Float, 9> = [0.0; 9];
+  for i in 0 .. 9 {
+    out[i] = try number(parts[i]);
+  }
+  return Ok(out);
+}
+
+def kind_of(symbol: String) -> Result<Int, String> {
+  for i in 0 .. len(ELEMENTS) {
+    if (ELEMENTS[i] == symbol) {
+      return Ok(i);
+    }
+  }
+  return Err("no element of the challenge: " + symbol);
+}
+
+// Every frame of an extended XYZ text. A frame that says no energy has 0, one with no forces zeros.
+def parse_xyz(all: String) -> Result<List<Frame>, String> {
+  let rows = txt.lines(all);
+  var out: List<Frame> = [];
+  var at = 0;
+  while (at < len(rows)) {
+    if (len(txt.trim(rows[at])) == 0) {
+      at += 1;
+      continue;
+    }
+    let n = unwrap_or(txt.parse_int(txt.trim(rows[at])), 0);
+    if (n < 1 || at + 2 + n > len(rows)) {
+      return Err("line " + str(at + 1) + ": a frame starts with its number of atoms, and has a line for each");
+    }
+    let head = rows[at + 1];
+    let cell = try nine(unwrap_or(setting(head, "Lattice"), ""));
+    let energy = try number(unwrap_or(setting(head, "energy"), "0"));
+    let stress = try nine(unwrap_or(setting(head, "stress"), "0 0 0 0 0 0 0 0 0"));
+    let tag = unwrap_or(setting(head, "tag"), str(len(out)));
+    var kinds: List<Int> = [];
+    var pos: List<Float> = [];
+    var forces: Vec = [];
+    for i in 0 .. n {
+      let parts = words(rows[at + 2 + i]);
+      if (len(parts) < 4) {
+        return Err("line " + str(at + 3 + i) + ": an element and three coordinates are wanted");
+      }
+      append(kinds, try kind_of(parts[0]));
+      for k in 1 .. 4 {
+        append(pos, try number(parts[k]));
+      }
+      for k in 4 .. 7 {
+        if (len(parts) >= 7) {
+          append(forces, try number(parts[k]));
+        } else {
+          append(forces, 0.0);
+        }
+      }
+    }
+    append(out, Frame(Crystal(tag, cell, kinds, pos), Measured(energy, forces, stress)));
+    at += n + 2;
+  }
+  return Ok(out);
+}
+
+private def joined(xs: Array<Float, 9>, decimals: Int) -> String {
+  var parts: List<String> = [];
+  for x in xs {
+    append(parts, fixed(x, decimals));
+  }
+  return txt.join(parts, " ");
+}
+
+// The energy for an atom.
+def Frame.each(f: Frame) -> Float {
+  return f.measured.energy / float(f.crystal.size());
+}
+
+def Frame.xyz(f: Frame) -> String {
+  let c = f.crystal;
+  let m = f.measured;
+  var out = str(c.size()) + "\nLattice=\"" + joined(c.cell, 9) + "\" Properties=species:S:1:pos:R:3:forces:R:3 energy=" + fixed(m.energy, 8) + " stress=\"" + joined(m.stress, 9) + "\" tag=" + c.tag + " pbc=\"T T T\"\n";
+  for i in 0 .. c.size() {
+    out += txt.pad_right(ELEMENTS[c.kinds[i]], 3, " ");
+    for k in 0 .. 3 {
+      out += txt.pad_left(fixed(c.pos[3 * i + k], 8), 16, " ");
+    }
+    for k in 0 .. 3 {
+      out += txt.pad_left(fixed(m.forces[3 * i + k], 8), 16, " ");
+    }
+    out += "\n";
+  }
+  return out;
+}

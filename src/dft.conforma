@@ -1,0 +1,138 @@
+// Quantum ESPRESSO, the judge: writes the input of pw.x for a crystal, and reads every step of its
+// output back as frames, in the units of the challenge's file.
+import "std:text" as txt;
+import "crystal.conforma";
+
+const RYDBERG = 13.605693122994;
+// eV
+const BOHR = 0.529177210903;
+// angstrom
+const PSEUDO = ["h_pbe_v1.4", "o_pbe_v1.2", "na_pbe_v1.5", "cl_pbe_v1.4", "ca_pbe_v1", "zn_pbe_v1"];
+
+struct Settings {
+  functional: String,
+  d3: Bool,
+  cutoff: Float,
+  spacing: Float,
+  task: String,
+  steps: Int,
+}
+
+// The points of k along lattice vector r.
+private def divisions(c: Crystal, r: Int, spacing: Float) -> Int {
+  return max(1, int(ceil(2.0 * pi / plane_gap(c.cell, r) / spacing - 0.001)));
+}
+
+private def row(xs: List<Float>) -> String {
+  var out = "";
+  for x in xs {
+    out += " " + fixed(x, 9);
+  }
+  return out + "\n";
+}
+
+def pw_input(c: Crystal, s: Settings) -> String {
+  var present: List<Int> = [];
+  for k in 0 .. len(ELEMENTS) {
+    for kind in c.kinds {
+      if (kind == k) {
+        append(present, k);
+        break;
+      }
+    }
+  }
+  var out = "&control\n calculation='" + s.task + "', pseudo_dir='/pseudo', outdir='./tmp', disk_io='none',\n" + " tprnfor=.true., tstress=.true., nstep=" + str(s.steps) + ", etot_conv_thr=2d-5, forc_conv_thr=4d-4\n/\n" + "&system\n ibrav=0, nat=" + str(c.size()) + ", ntyp=" + str(len(present)) + ", ecutwfc=" + fixed(s.cutoff, 1) + ", ecutrho=" + fixed(5.0 * s.cutoff, 1) + ", occupations='fixed',\n input_dft='" + s.functional + "'";
+  if (s.d3) {
+    out += ", vdw_corr='dft-d3', dftd3_version=4";
+  }
+  out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.5, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.3\n/\nATOMIC_SPECIES\n";
+  for k in present {
+    out += ELEMENTS[k] + " 1.0 " + PSEUDO[k] + ".uspp.F.UPF\n";
+  }
+  out += "CELL_PARAMETERS angstrom\n";
+  for r in 0 .. 3 {
+    out += row(slice(c.cell, 3 * r, 3 * r + 3));
+  }
+  out += "ATOMIC_POSITIONS angstrom\n";
+  for i in 0 .. c.size() {
+    out += ELEMENTS[c.kinds[i]] + row(slice(c.pos, 3 * i, 3 * i + 3));
+  }
+  out += "K_POINTS automatic\n";
+  for r in 0 .. 3 {
+    out += str(divisions(c, r, s.spacing)) + " ";
+  }
+  return out + "0 0 0\n";
+}
+
+// The numbers of a line, whatever stands between them.
+private def numbers(line: String) -> List<Float> {
+  var out: List<Float> = [];
+  for w in txt.split(line, " ") {
+    match (parse_float(w)) {
+      Some(x) => {
+        append(out, x);
+      }
+      None => {
+      }
+    }
+  }
+  return out;
+}
+
+// The steps of a run that started from `start`: each has its energy, forces and stress. A step whose
+// numbers are not all there (the run was cut short, or did not converge) is left out.
+def pw_frames(start: Crystal, output: String) -> List<Frame> {
+  let rows = txt.lines(output);
+  var now = start;
+  var out: List<Frame> = [];
+  var energy: Option<Float> = None;
+  var forces: List<Float> = [];
+  for at in 0 .. len(rows) {
+    let line = rows[at];
+    if (txt.starts_with(line, "!")) {
+      let xs = numbers(line);
+      if (len(xs) > 0) {
+        energy = Some(xs[0] * RYDBERG);
+      }
+      forces = [];
+    } else if (txt.contains_text(line, "force =") && len(forces) < 3 * start.size()) {
+      let xs = numbers(line);
+      for k in len(xs) - 3 .. len(xs) {
+        append(forces, xs[k] * RYDBERG / BOHR);
+      }
+    } else if (txt.contains_text(line, "total   stress") && at + 3 < len(rows)) {
+      var stress: Array<Float, 9> = [0.0; 9];
+      for r in 0 .. 3 {
+        let xs = numbers(rows[at + 1 + r]);
+        for k in 0 .. 3 {
+          stress[3 * r + k] = 0.0 - xs[k] * RYDBERG / (BOHR * BOHR * BOHR);
+        }
+      }
+      match (energy) {
+        Some(e) => {
+          if (len(forces) == 3 * start.size()) {
+            append(out, Frame(now, Measured(e, forces, stress)));
+          }
+        }
+        None => {
+        }
+      }
+      energy = None;
+    } else if (txt.starts_with(line, "CELL_PARAMETERS") && at + 3 < len(rows)) {
+      for r in 0 .. 3 {
+        let xs = numbers(rows[at + 1 + r]);
+        for k in 0 .. 3 {
+          now.cell[3 * r + k] = xs[k];
+        }
+      }
+    } else if (txt.starts_with(line, "ATOMIC_POSITIONS") && at + start.size() < len(rows)) {
+      for i in 0 .. start.size() {
+        let xs = numbers(rows[at + 1 + i]);
+        for k in 0 .. 3 {
+          now.pos[3 * i + k] = xs[k];
+        }
+      }
+    }
+  }
+  return out;
+}

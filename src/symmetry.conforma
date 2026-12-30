@@ -1,0 +1,397 @@
+// Crystals made by chance, with symmetry.
+//
+// A symmetry of a crystal is a versor of conformal geometric algebra: a half turn is a rotor, a mirror
+// a reflection, an inversion three mirrors, and a shift a translator; one after the other is their
+// product. A space group is what a few of them make together, up to the crystal's own lattice. The
+// groups here are those made by half turns, mirrors and the inversion with shifts by halves of the
+// axes: the triclinic, monoclinic and orthorhombic groups without diamond glides.
+import "crystal.conforma";
+import "potential.conforma";
+import "chance.conforma";
+
+struct Group {
+  cell: Array<Float, 9>,
+  parts: List<Vec>,
+}
+
+enum Generator {
+  Turn(Int),
+  Mirror(Int),
+  Inversion,
+}
+
+private def versor(g: Generator) -> Vec {
+  match (g) {
+    Turn(axis) => {
+      return ga_rotor(ga_outer(ga_blade(3, 1 << (axis + 1) % 3), ga_blade(3, 1 << (axis + 2) % 3)), pi);
+    }
+    Mirror(axis) => {
+      return ga_reflection(unit(axis), 0.0);
+    }
+    Inversion => {
+      return ga_gp(ga_gp(ga_reflection(unit(0), 0.0), ga_reflection(unit(1), 0.0)), ga_reflection(unit(2), 0.0));
+    }
+  }
+}
+
+private def unit(axis: Int) -> Vec {
+  var out: Vec = [0.0, 0.0, 0.0];
+  out[axis] = 1.0;
+  return out;
+}
+
+def Group.image(g: Group, part: Int, x: Vec) -> Vec {
+  return ga_unpoint(ga_sandwich(g.parts[part], ga_point(x)));
+}
+
+// The shortest way from a to b, over every image of b.
+def shortest(cell: Array<Float, 9>, back: Array<Float, 9>, a: Vec, b: Vec) -> Vec {
+  var f = transformed(b - a, back);
+  for k in 0 .. 3 {
+    f[k] -= floor(f[k] + 0.5);
+  }
+  var best: Vec = transformed(f, cell);
+  for i in -1 .. 2 {
+    for j in -1 .. 2 {
+      for k in -1 .. 2 {
+        let other: Vec = transformed([f[0] + float(i), f[1] + float(j), f[2] + float(k)], cell);
+        if (norm(other) < norm(best) - 1e-9) {
+          best = other;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+// Whether two versors do the same, up to the lattice.
+private def alike(cell: Array<Float, 9>, a: Vec, b: Vec) -> Bool {
+  let back = inverse(cell);
+  let probes: List<Vec> = [[0.31, 0.17, 0.77], [1.93, 0.41, 0.29], [0.23, 2.11, 0.59]];
+  for x in probes {
+    let p = ga_point(x);
+    if (norm(shortest(cell, back, ga_unpoint(ga_sandwich(a, p)), ga_unpoint(ga_sandwich(b, p)))) > 1e-6) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Every product of the versors, or None when they make more than `most`, or a shift the lattice lacks.
+def closed(cell: Array<Float, 9>, by: List<Vec>, most: Int) -> Option<Group> {
+  var parts: List<Vec> = [ga_blade(3, 0)];
+  var at = 0;
+  while (at < len(parts)) {
+    for g in by {
+      let next = ga_gp(g, parts[at]);
+      var known = false;
+      for p in parts {
+        if (alike(cell, p, next)) {
+          known = true;
+          break;
+        }
+      }
+      if (!known) {
+        if (len(parts) == most || is_shift(next)) {
+          return None;
+        }
+        append(parts, next);
+      }
+    }
+    at += 1;
+  }
+  return Some(Group(cell, parts));
+}
+
+private def is_shift(v: Vec) -> Bool {
+  let o = ga_unpoint(ga_sandwich(v, ga_point([0.0, 0.0, 0.0])));
+  for k in 0 .. 3 {
+    if (norm(ga_unpoint(ga_sandwich(v, ga_point(unit(k)))) - o - unit(k)) > 1e-6) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A group by chance, for a cell of about this volume.
+def random_group(inout c: Chance, volume: Float) -> Option<Group> {
+  let system = c.below(8);
+  // 0: triclinic, 1 .. 3: monoclinic, 4 .. 7: orthorhombic
+  let centring = c.below(10);
+  var times = 1.0;
+  if (system > 0 && centring > 6) {
+    times = 2.0;
+  }
+  // Three axes by chance, none too short for an atom, then made to hold the volume.
+  var angles: Array<Float, 3> = [90.0; 3];
+  for k in 0 .. 3 {
+    if (system == 0) {
+      angles[k] = c.between(65.0, 115.0);
+    }
+  }
+  if (system > 0 && system < 4) {
+    angles[1] = c.between(90.0, 125.0);
+  }
+  let ca = cos(angles[0] * pi / 180.0);
+  let cb = cos(angles[1] * pi / 180.0);
+  let cg = cos(angles[2] * pi / 180.0);
+  let sg = sin(angles[2] * pi / 180.0);
+  let cy = (ca - cb * cg) / sg;
+  let height = 1.0 - cb * cb - cy * cy;
+  if (height < 0.1) {
+    return None;
+  }
+  let long = c.three(-0.7, 0.7);
+  let a = exp(long[0]);
+  let b = exp(long[1]);
+  let d = exp(long[2]);
+  let size = pow(volume * times / (a * b * d * sg * sqrt(height)), 1.0 / 3.0);
+  let axes: Array<Float, 9> = [size * a, 0, 0, size * b * cg, size * b * sg, 0, size * d * cb, size * d * cy, size * d * sqrt(height)];
+  var cell = axes;
+  if (times > 1.0) {
+    // C: the middle of the face of a and b is a point of the lattice; I: the middle of the cell.
+    for k in 0 .. 3 {
+      let middle = 0.5 * (axes[k] + axes[3 + k]);
+      if (centring < 9) {
+        cell[k] = middle;
+      } else {
+        cell[k] = middle + 0.5 * axes[6 + k];
+      }
+    }
+  }
+  for r in 0 .. 3 {
+    if (plane_gap(cell, r) < 2.6) {
+      return None;
+    }
+  }
+  let which = c.below(12);
+  var by: List<Generator> = [];
+  if (system == 0) {
+    if (which > 1) {
+      by = [Inversion];
+    }
+  } else if (system < 4) {
+    by = match (which % 3) {
+      0 => [Turn(1)],
+      1 => [Mirror(1)],
+      _ => [Turn(1), Inversion],
+    };
+  } else {
+    by = match (which % 4) {
+      0 => [Turn(0), Turn(1)],
+      1 => [Mirror(0), Mirror(1)],
+      _ => [Turn(0), Turn(1), Inversion],
+    };
+  }
+  var versors: List<Vec> = [];
+  for g in by {
+    let half = c.three(0.0, 1.0);
+    var shift: Vec = [0.0, 0.0, 0.0];
+    for r in 0 .. 3 {
+      if (half[r] < 0.5) {
+        for k in 0 .. 3 {
+          shift[k] += 0.5 * axes[3 * r + k];
+        }
+      }
+    }
+    append(versors, ga_gp(ga_translator(shift), versor(g)));
+  }
+  return closed(cell, versors, 8);
+}
+
+// The images of a point, each once. A point near one of its images is not on the symmetry: None.
+private def orbit(g: Group, back: Array<Float, 9>, x: Vec, apart: Float) -> Option<List<Vec>> {
+  var out: List<Vec> = [];
+  for part in 0 .. len(g.parts) {
+    let y = g.image(part, x);
+    var known = false;
+    for z in out {
+      let r = norm(shortest(g.cell, back, z, y));
+      if (r < 1e-4) {
+        known = true;
+        break;
+      }
+      if (r < apart) {
+        return None;
+      }
+    }
+    if (!known) {
+      append(out, y);
+    }
+  }
+  return Some(out);
+}
+
+// The nearest point that some symmetries leave where it is: `times` symmetries by chance, one by one.
+private def settled(inout c: Chance, g: Group, back: Array<Float, 9>, start: Vec, times: Int) -> Vec {
+  var x = start;
+  for t in 0 .. times {
+    let part = c.below(len(g.parts));
+    for again in 0 .. 3 {
+      x += shortest(g.cell, back, x, g.image(part, x)) * 0.5;
+    }
+  }
+  return x;
+}
+
+private def fits(g: Group, back: Array<Float, 9>, c: Crystal, points: List<Vec>, kind: Int, nearest: Array<Float, 10>) -> Bool {
+  let species = species_of(kind);
+  for x in points {
+    for i in 0 .. c.size() {
+      let r = norm(shortest(g.cell, back, x, slice(c.pos, 3 * i, 3 * i + 3)));
+      if (r < nearest[pair_of(species, species_of(c.kinds[i]))]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+private def add(inout c: Crystal, points: List<Vec>, kind: Int) {
+  for x in points {
+    append(c.kinds, kind);
+    for k in 0 .. 3 {
+      append(c.pos, x[k]);
+    }
+  }
+}
+
+const TRIES = 60;
+
+// Atoms of one kind until there are `count`, in whole orbits. Every oxygen takes its hydrogens at once,
+// `arms` of them: two make a water, one a hydroxide.
+private def place(inout chance: Chance, g: Group, inout c: Crystal, kind: Int, count: Int, arms: Int, nearest: Array<Float, 10>) -> Bool {
+  let back = inverse(g.cell);
+  let species = species_of(kind);
+  var left = count;
+  for t in 0 .. TRIES {
+    if (left == 0) {
+      break;
+    }
+    let f = chance.three(0.0, 1.0);
+    let special = chance.below(4);
+    let x = settled(inout chance, g, back, transformed(f, g.cell), special);
+    match (orbit(g, back, x, nearest[pair_of(species, species)])) {
+      Some(points) => {
+        if (len(points) <= left && fits(g, back, c, points, kind, nearest)) {
+          var tried = c;
+          add(inout tried, points, kind);
+          let armed = arm(inout chance, g, back, inout tried, x, len(points), arms, nearest);
+          if (armed) {
+            c = tried;
+            left -= len(points);
+          }
+        }
+      }
+      None => {
+      }
+    }
+  }
+  return left == 0;
+}
+
+// Hydrogens on the oxygen at x and its images, of which there are `images`.
+private def arm(inout chance: Chance, g: Group, back: Array<Float, 9>, inout c: Crystal, x: Vec, images: Int, arms: Int, nearest: Array<Float, 10>) -> Bool {
+  if (arms == 0) {
+    return true;
+  }
+  let start = c;
+  for t in 0 .. TRIES {
+    var left = arms * images;
+    c = start;
+    var hands: List<Vec> = [];
+    for hand in 0 .. arms {
+      if (left > 0) {
+        let to: Vec = chance.direction();
+        let special = chance.below(2);
+        let h = settled(inout chance, g, back, x + to * 0.98, special);
+        let r = shortest(g.cell, back, x, h);
+        if (norm(r) > 0.9 && norm(r) < 1.08) {
+          match (orbit(g, back, h, 1.4)) {
+            Some(points) => {
+              if (len(points) <= left && clear(g, back, c, points, nearest)) {
+                add(inout c, points, 0);
+                left -= len(points);
+              }
+            }
+            None => {
+            }
+          }
+        }
+      }
+    }
+    if (left == 0 && opened(g, back, c, x, arms)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A hydrogen may be as near an oxygen as a bond to its own; to another it keeps farther.
+private def clear(g: Group, back: Array<Float, 9>, c: Crystal, points: List<Vec>, nearest: Array<Float, 10>) -> Bool {
+  for x in points {
+    var bonds_ = 0;
+    for i in 0 .. c.size() {
+      let r = norm(shortest(g.cell, back, x, slice(c.pos, 3 * i, 3 * i + 3)));
+      let kind = c.kinds[i];
+      if (kind == 1 && r < 1.1) {
+        bonds_ += 1;
+      } else if (kind == 0 && r < 1.4 || kind == 1 && r < 1.5 || kind > 1 && r < nearest[pair_of(0, species_of(kind))]) {
+        return false;
+      }
+    }
+    if (bonds_ != 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Whether the oxygen at x has its hydrogens, the two of a water at an angle a water can have.
+private def opened(g: Group, back: Array<Float, 9>, c: Crystal, x: Vec, arms: Int) -> Bool {
+  var hands: List<Vec> = [];
+  for i in 0 .. c.size() {
+    if (c.kinds[i] == 0) {
+      let r = shortest(g.cell, back, x, slice(c.pos, 3 * i, 3 * i + 3));
+      if (norm(r) < 1.1) {
+        append(hands, r / norm(r));
+      }
+    }
+  }
+  if (len(hands) != arms) {
+    return false;
+  }
+  return arms == 1 || dot(hands[0], hands[1]) < 0.1 && dot(hands[0], hands[1]) > -0.55;
+}
+
+// A crystal with the atoms of `like`, in a cell of about its volume.
+def random_crystal(seed: Int, like: Crystal, nearest: Array<Float, 10>) -> Option<Crystal> {
+  var chance = Chance.new(seed);
+  var count: Array<Int, 6> = [0; 6];
+  for kind in like.kinds {
+    count[kind] += 1;
+  }
+  for t in 0 .. 200 {
+    let room = chance.between(0.95, 1.3);
+    match (random_group(inout chance, like.volume() * room)) {
+      Some(g) => {
+        var c = Crystal("s" + str(seed) + "g" + str(len(g.parts)), g.cell, [], []);
+        var whole_ = true;
+        for kind in 2 .. 6 {
+          if (whole_ && count[kind] > 0) {
+            whole_ = place(inout chance, g, inout c, kind, count[kind], 0, nearest);
+          }
+        }
+        if (whole_) {
+          whole_ = place(inout chance, g, inout c, 1, count[1], count[0] / count[1], nearest);
+        }
+        if (whole_) {
+          return Some(c);
+        }
+      }
+      None => {
+      }
+    }
+  }
+  return None;
+}

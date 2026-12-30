@@ -1,0 +1,128 @@
+// The command line: one word says what to do, files say with what.
+import "std:text" as txt;
+import "std:files" as files;
+import "std:list" as list;
+import "std:time" as clock;
+import "crystal.conforma";
+import "dft.conforma";
+import "potential.conforma";
+import "search.conforma";
+
+system {
+  threads: 4,
+}
+
+const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL d3|no CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES...                               fits a potential to frames\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed";
+
+def load(path: String) -> Result<List<Frame>, String> with io {
+  let data = try files.read_file(path);
+  return parse_xyz(text(data));
+}
+
+def load_all(paths: List<String>) -> Result<List<Frame>, String> with io {
+  var out: List<Frame> = [];
+  for path in paths {
+    for f in try load(path) {
+      append(out, f);
+    }
+  }
+  return Ok(out);
+}
+
+def load_potential(path: String) -> Result<Potential, String> with io {
+  let data = try files.read_file(path);
+  return unpack(data);
+}
+
+def crystals(frames: List<Frame>) -> List<Crystal> {
+  return list.collect(frames, fn(f: Frame) => f.crystal);
+}
+
+def show(frames: List<Frame>) -> Result<Unit, String> with io {
+  for f in frames {
+    try write(stdout(), f.xyz());
+  }
+  return Ok();
+}
+
+def whole(s: String) -> Result<Int, String> {
+  return match (txt.parse_int(s)) {
+    Some(n) => Ok(n),
+    None => Err("a whole number is wanted, not " + s),
+  };
+}
+
+def decimal(s: String) -> Result<Float, String> {
+  return match (parse_float(s)) {
+    Some(x) => Ok(x),
+    None => Err("a number is wanted, not " + s),
+  };
+}
+
+// How far a potential is from what frames say: the root of the mean square of what it misses, for the
+// energy of an atom (with the mean miss taken off: a constant does not change an order) and a force.
+def score(p: Potential, frames: List<Frame>) -> String {
+  let m = monomials();
+  let found = list.par_collect(frames, fn(f: Frame) => p.of(m, f.crystal));
+  let n = float(len(frames));
+  var mean = 0.0;
+  for i in 0 .. len(frames) {
+    mean += (found[i].energy - frames[i].measured.energy) / float(frames[i].crystal.size()) / n;
+  }
+  var energy = 0.0;
+  var force = 0.0;
+  var count = 0.0;
+  for i in 0 .. len(frames) {
+    let miss = (found[i].energy - frames[i].measured.energy) / float(frames[i].crystal.size()) - mean;
+    energy += miss * miss / n;
+    let off = found[i].forces - frames[i].measured.forces;
+    force += dot(off, off);
+    count += float(len(off));
+  }
+  return str(len(frames)) + " frames: energy " + fixed(1000.0 * sqrt(energy), 2) + " meV/atom (mean " + fixed(1000.0 * mean, 2) + "), force " + fixed(1000.0 * sqrt(force / count), 1) + " meV/angstrom";
+}
+
+def main(args: List<String>) -> Result<Unit, String> with io {
+  let wanted = ["pw-input": 9, "pw-read": 4, "learn": 4, "score": 3, "grow": 6, "shake": 6, "settle": 4];
+  if (len(args) == 0 || len(args) < unwrap_or(get(wanted, args[0]), 1000)) {
+    return Err(USAGE);
+  }
+  match (args[0]) {
+    "pw-input" => {
+      let frames = try load(args[1]);
+      let s = Settings(args[3], args[4] == "d3", try decimal(args[5]), try decimal(args[6]), args[7], try whole(args[8]));
+      try write(stdout(), pw_input(frames[try whole(args[2])].crystal, s));
+    }
+    "pw-read" => {
+      let frames = try load(args[1]);
+      let run = try files.read_file(args[3]);
+      for f in pw_frames(frames[try whole(args[2])].crystal, text(run)) {
+        try write(stdout(), f.xyz());
+      }
+    }
+    "learn" => {
+      let frames = try load_all(slice(args, 3, len(args)));
+      let started = clock_ns();
+      let p = fit(frames, Trust(0.001, 0.05, 0.002), try whole(args[2]));
+      print("fitted to", score(p, frames), "in", clock.elapsed(started));
+      try files.write_file(args[1], pack(p));
+    }
+    "grow" => {
+      let p = try load_potential(args[1]);
+      let like = (try load(args[2]))[0].crystal;
+      try show(best(by_chance(p, like, try whole(args[3]), try whole(args[4])), try whole(args[5])));
+    }
+    "shake" => {
+      let p = try load_potential(args[1]);
+      let from = crystals(try load(args[2]));
+      try show(best(by_shaking(p, from, try whole(args[3]), try whole(args[4])), try whole(args[5])));
+    }
+    "settle" => {
+      try show(best(relaxed(try load_potential(args[1]), crystals(try load(args[2]))), try whole(args[3])));
+    }
+    _ => {
+      print(score(try load_potential(args[1]), try load_all(slice(args, 2, len(args)))));
+    }
+  }
+  return Ok();
+}

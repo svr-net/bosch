@@ -1,0 +1,141 @@
+// The search: many crystals, made by chance with symmetry or by shaking good ones, each relaxed on the
+// learned potential; what is left is the best of those that differ.
+import "std:list" as list;
+import "crystal.conforma";
+import "potential.conforma";
+import "relax.conforma";
+import "chance.conforma";
+import "symmetry.conforma";
+
+const CALM = 0.01;
+// eV/angstrom: a relaxed crystal's largest force
+const LONGEST = 600;
+
+// steps of a relaxation
+// One crystal of a search, or None when the chance made none that holds together.
+private def settled_one(p: Potential, m: Monomials, made: Option<Crystal>) -> Option<Frame> {
+  let c = try made;
+  let rough = relax(p, m, c, 0.05, LONGEST);
+  // The cell may have become a skew one, whose first frame is far: begin again from where it is.
+  let r = relax(p, m, rough.frame.crystal, CALM, LONGEST);
+  if (!r.settled) {
+    return None;
+  }
+  return Some(r.frame);
+}
+
+// `count` crystals by chance with the atoms of `like`, from the seeds `seed` on.
+def by_chance(p: Potential, like: Crystal, count: Int, seed: Int) -> List<Frame> {
+  let m = monomials();
+  return those_there(list.par_collect(list.range(seed, seed + count), fn(s: Int) => settled_one(p, m, random_crystal(s, like, p.nearest))));
+}
+
+// `count` crystals, each one of `from` shaken: its cell bent, its heavy atoms and molecules moved, the
+// molecules turned.
+def by_shaking(p: Potential, from: List<Crystal>, count: Int, seed: Int) -> List<Frame> {
+  let m = monomials();
+  return those_there(list.par_collect(list.range(seed, seed + count), fn(s: Int) => settled_one(p, m, Some(shaken(from[s % len(from)], s)))));
+}
+
+// Each of `from` as the potential would have it.
+def relaxed(p: Potential, from: List<Crystal>) -> List<Frame> {
+  let m = monomials();
+  return those_there(list.par_collect(from, fn(c: Crystal) => settled_one(p, m, Some(c))));
+}
+
+private def those_there(found: List<Option<Frame>>) -> List<Frame> {
+  var out: List<Frame> = [];
+  for f in found {
+    match (f) {
+      Some(frame) => {
+        append(out, frame);
+      }
+      None => {
+      }
+    }
+  }
+  return out;
+}
+
+def shaken(c: Crystal, seed: Int) -> Crystal {
+  var chance = Chance.new(seed);
+  var out = c;
+  let much = chance.between(0.3, 1.5);
+  var bend: Array<Float, 9> = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  for i in 0 .. 3 {
+    for j in 0 .. i + 1 {
+      let x = chance.normal();
+      bend[3 * i + j] += 0.05 * much * x;
+      if (i != j) {
+        bend[3 * j + i] += 0.05 * much * x;
+      }
+    }
+  }
+  let back = inverse(c.cell);
+  for i in 0 .. c.size() {
+    if (c.kinds[i] == 0) {
+      continue;
+    }
+    let from: Vec = slice(c.pos, 3 * i, 3 * i + 3);
+    var move: Vec = [];
+    for k in 0 .. 3 {
+      let x = chance.normal();
+      append(move, 0.2 * much * x);
+    }
+    set_at(inout out, i, from + move);
+    if (c.kinds[i] == 1) {
+      let axis: Vec = chance.direction();
+      let angle = chance.normal();
+      let turn = ga_rotor(across(axis), 0.6 * much * angle);
+      for h in 0 .. c.size() {
+        if (c.kinds[h] == 0) {
+          let arm = shortest(c.cell, back, from, slice(c.pos, 3 * h, 3 * h + 3));
+          if (norm(arm) < 1.2) {
+            set_at(inout out, h, from + move + ga_unpoint(ga_apply(turn, ga_point(arm))));
+          }
+        }
+      }
+    }
+  }
+  out.cell = product(out.cell, bend);
+  out.pos = transformed(out.pos, bend);
+  out.tag = "h" + str(seed);
+  return out;
+}
+
+// The plane at right angles to a direction, as a bivector.
+private def across(axis: Vec) -> Vec {
+  var out: Vec = ga_blade(3, 0) * 0.0;
+  out[6] = axis[0];
+  out[5] = 0.0 - axis[1];
+  out[3] = axis[2];
+  return out;
+}
+
+private def set_at(inout c: Crystal, i: Int, x: Vec) {
+  for k in 0 .. 3 {
+    c.pos[3 * i + k] = x[k];
+  }
+}
+
+// The frames by their energy for an atom, lowest first, each crystal once: two with the same energy
+// within 0.2 meV and the same volume within 0.3 % are taken for one.
+def best(frames: List<Frame>, most: Int) -> List<Frame> {
+  let order = list.sorted_by(frames, fn(a: Frame, b: Frame) => a.each() < b.each());
+  var out: List<Frame> = [];
+  for f in order {
+    var known = false;
+    for g in out {
+      if (abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.003) {
+        known = true;
+      }
+    }
+    if (!known) {
+      append(out, f);
+      if (len(out) == most) {
+        break;
+      }
+    }
+  }
+  return out;
+}
