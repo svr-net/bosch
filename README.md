@@ -36,3 +36,8 @@ The solver keeps what it knows in one Conforma space (`src/knowledge.conforma`) 
 
 The crystals of the challenge are for use in the contest alone, so they are not in this repository: get them from the
 page above.
+
+## What it found
+
+`crystals/` holds every crystal the search made that Quantum ESPRESSO has spoken of, with its energy, forces and stress,
+in the format of the challenge. They are as the learned potential left them; the best are still to be relaxed in DFT.
