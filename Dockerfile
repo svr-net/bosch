@@ -1,6 +1,7 @@
 # The solver is built, tested and run through this file only.
 #
-#   docker build --target app  -o out .   the solver, compiled ahead of time by Conforma: out/bosch
+#   docker build --target app  -o out .   the solver, compiled ahead of time by Conforma: out/bosch, and
+#                                         out/knowledge, the elements it goes by
 #   docker build --target test -o out .   the tests, run by the build: out/test.txt
 #   docker build --target dft  -t bosch-dft .   Quantum ESPRESSO with the pseudopotentials, the judge
 #
@@ -22,12 +23,14 @@ RUN /opt/conforma/bin/conforma build src/main.conforma -o /bosch/bosch
 
 FROM scratch AS app
 COPY --from=build /bosch/bosch /bosch
+COPY knowledge/ /knowledge/
 
 # Each test is a program that stops at the first thing that is not so. They are built side by side.
 FROM conforma AS test-run
 WORKDIR /bosch
 COPY src/ src/
 COPY tests/ tests/
+COPY knowledge/ knowledge/
 RUN mkdir /out && ls tests | sed "s/.conforma$//" | xargs -P 4 -I{} sh -c '/opt/conforma/bin/conforma build tests/{}.conforma -o /tmp/{} && /tmp/{} > /out/{}.txt' \
  && cat /out/*.txt
 

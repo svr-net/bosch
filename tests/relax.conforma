@@ -1,10 +1,12 @@
 // A relaxed crystal has no force and no stress left, and lies no higher than it began.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/potential.conforma";
 import "../src/relax.conforma";
 
 // Rock salt of ions with nearly their whole charges, which a pair term by hand holds a little apart.
-def main() {
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
   var pair: List<Float> = [];
   for k in 0 .. PAIR_TERMS {
     append(pair, 0.0);
@@ -26,4 +28,5 @@ def main() {
     assert(abs(s) < 0.0005, "no stress is left: " + str(s));
   }
   print("relaxing ends where nothing pulls, after", r.steps, "steps");
+  return Ok();
 }

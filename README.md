@@ -21,3 +21,18 @@ is measured against it, and not handed in.
    (`dft/judge.sh`). The potential learns from what it got wrong, and the next round begins (`search.sh`).
 4. **The last word.** The best are relaxed in Quantum ESPRESSO itself, atoms and cell, beside the best crystal of the
    challenge, and compared with finer settings (`verify.sh`).
+
+## What it knows
+
+The solver keeps what it knows in one Conforma space (`src/knowledge.conforma`) and asks the space for it.
+
+- **The elements** are the same for every crystal: their order, charges, shells and pseudopotentials. They are
+  `knowledge/elements.part`, a part of the space in the space's own bytes, loaded as it is. `bosch elements` prints them
+  and `bosch element Na species:3 shell:1.17 pseudopotential:na_pbe_v1.5.uspp.F.UPF` changes one.
+- **The crystals** DFT has spoken of are put in by the search, each where its fingerprint puts it
+  (`src/fingerprint.conforma`): how many atoms of each kind lie at each distance from each kind. A crystal lies at one
+  place however its cell is written down. To tell whether a new crystal is known, the search asks for those that lie
+  near, and relaxes only these.
+
+The crystals of the challenge are for use in the contest alone, so they are not in this repository: get them from the
+page above.

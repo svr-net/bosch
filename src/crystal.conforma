@@ -3,9 +3,9 @@
 // Lengths are in angstrom, energies in eV, forces in eV/angstrom. The stress is dE/dstrain over
 // the volume, in eV/angstrom^3, as in the challenge's file. Vectors lie flat: atom i has
 // pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], and row r of the cell is the lattice vector r.
+import "std:list" as list;
 import "std:text" as txt;
-
-const ELEMENTS = ["H", "O", "Na", "Cl", "Ca", "Zn"];
+import "knowledge.conforma";
 
 struct Crystal {
   tag: String,
@@ -33,19 +33,13 @@ def Crystal.size(c: Crystal) -> Int {
 // "Ca4 Cl8 H8 O4": the elements in the order of the alphabet, with their counts.
 def Crystal.formula(c: Crystal) -> String {
   var out = "";
-  let alphabetical: List<Int> = [4, 3, 0, 2, 1, 5];
-  for k in alphabetical {
-    var n = 0;
-    for kind in c.kinds {
-      if (kind == k) {
-        n += 1;
-      }
-    }
+  for symbol in list.sorted(symbols()) {
+    let n = list.count(c.kinds, fn(kind: Int) => symbols()[kind] == symbol);
     if (n > 0) {
       if (len(out) > 0) {
         out += " ";
       }
-      out += ELEMENTS[k] + str(n);
+      out += symbol + str(n);
     }
   }
   return out;
@@ -148,12 +142,10 @@ private def nine(s: String) -> Result<Array<Float, 9>, String> {
 }
 
 def kind_of(symbol: String) -> Result<Int, String> {
-  for i in 0 .. len(ELEMENTS) {
-    if (ELEMENTS[i] == symbol) {
-      return Ok(i);
-    }
-  }
-  return Err("no element of the challenge: " + symbol);
+  return match (list.index_of(symbols(), symbol)) {
+    Some(kind) => Ok(kind),
+    None => Err("the elements known here (knowledge/elements.part) have no " + symbol),
+  };
 }
 
 // Every frame of an extended XYZ text. A frame that says no energy has 0, one with no forces zeros.
@@ -225,7 +217,7 @@ def Frame.xyz(f: Frame) -> String {
   }
   out += " tag=" + c.tag + " pbc=\"T T T\"\n";
   for i in 0 .. c.size() {
-    out += txt.pad_right(ELEMENTS[c.kinds[i]], 3, " ");
+    out += txt.pad_right(symbols()[c.kinds[i]], 3, " ");
     for k in 0 .. 3 {
       out += txt.pad_left(fixed(c.pos[3 * i + k], 8), 16, " ");
     }

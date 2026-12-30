@@ -3,6 +3,7 @@ import "std:text" as txt;
 import "std:files" as files;
 import "std:list" as list;
 import "std:time" as clock;
+import "knowledge.conforma";
 import "crystal.conforma";
 import "dft.conforma";
 import "potential.conforma";
@@ -12,7 +13,7 @@ system {
   threads: 4,
 }
 
-const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL D3 CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES JUDGED...                        fits a potential to the frames of the challenge and those judged here\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed\n" + "  unseen POTENTIAL FOUND KEEP KNOWN...                               the lowest of the found that are not known yet";
+const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL D3 CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES JUDGED...                        fits a potential to the frames of the challenge and those judged here\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed\n" + "  unseen POTENTIAL FOUND KEEP KNOWN...                               the lowest of the found that are not known yet\n" + "  elements                                                           what is known of the elements\n" + "  element SYMBOL TAG...                                              tells what is known of one (src/knowledge.conforma)";
 
 def load(path: String) -> Result<List<Frame>, String> with io {
   let data = try files.read_file(path);
@@ -122,10 +123,13 @@ def score(p: Potential, frames: List<Frame>) -> String {
   return str(len(frames)) + " frames: energy " + fixed(1000.0 * sqrt(energy), 2) + " meV/atom (mean " + fixed(1000.0 * mean, 2) + "), force " + fixed(1000.0 * sqrt(force / count), 1) + " meV/angstrom";
 }
 
-def main(args: List<String>) -> Result<Unit, String> with io {
-  let least = ["pw-input": 9, "pw-read": 4, "learn": 5, "score": 3, "grow": 6, "shake": 6, "settle": 4, "unseen": 5, "distort": 4, "thin": 3, "lowest": 3, "table": 2, "ends": 3, "compare": 4];
+def main(args: List<String>) -> Result<Unit, String> with actor_io, approx_route, io {
+  let least = ["pw-input": 9, "pw-read": 4, "learn": 5, "score": 3, "grow": 6, "shake": 6, "settle": 4, "unseen": 5, "distort": 4, "thin": 3, "lowest": 3, "table": 2, "ends": 3, "compare": 4, "elements": 1, "element": 3];
   if (len(args) == 0 || len(args) < unwrap_or(get(least, args[0]), 1000)) {
     return Err(USAGE);
+  }
+  if (args[0] != "element" || file_exists(elements_path())) {
+    try know_elements();
   }
   match (args[0]) {
     "pw-input" => {
@@ -187,6 +191,14 @@ def main(args: List<String>) -> Result<Unit, String> with io {
         print(fixed(first.each() + below, 4), "eV/atom,", fixed(1000.0 * below, 1), "meV/atom from the best of the challenge,", f.crystal.tag);
       }
     }
+    "elements" => {
+      for symbol in symbols() {
+        print(symbol, txt.join(tags(Known, symbol), " "));
+      }
+    }
+    "element" => {
+      try tell_element(args[1], slice(args, 2, len(args)));
+    }
     "distort" => {
       let from = crystals(try load(args[1]));
       let seed = try whole(args[3]);
@@ -197,7 +209,7 @@ def main(args: List<String>) -> Result<Unit, String> with io {
     }
     "unseen" => {
       let p = try load_potential(args[1]);
-      try show(best(unseen(p, try load(args[2]), try load_all(slice(args, 4, len(args)))), try whole(args[3])));
+      try show(unseen(p, try load(args[2]), try load_all(slice(args, 4, len(args))), try whole(args[3])));
     }
     "settle" => {
       try show(best(relaxed(try load_potential(args[1]), crystals(try load(args[2]))), try whole(args[3])));

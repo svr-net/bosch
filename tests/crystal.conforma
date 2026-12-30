@@ -1,11 +1,13 @@
 // Frames are read as they are written, and what pw.x prints is read in the units of the challenge.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/dft.conforma";
 
 const XYZ = "3\n" + "Lattice=\"4.0 0.0 0.0 0.5 5.0 0.0 0.0 1.0 6.0\" Properties=species:S:1:pos:R:3:forces:R:3 energy=-12.5 stress=\"0.1 0 0 0 0.2 0 0 0 0.3\" free_energy=-1 pbc=\"T T T\"\n" + "Na  1.0 2.0 3.0  0.1 0.2 0.3\n" + "O   0.0 0.0 0.0  0.0 0.0 0.0\n" + "H   0.0 0.0 0.97 -0.1 -0.2 -0.3\n";
 const RUN = "!    total energy              =     -10.00000000 Ry\n" + "     atom    1 type  3   force =     0.10000000    0.00000000   -0.20000000\n" + "     atom    2 type  2   force =     0.00000000    0.00000000    0.00000000\n" + "     atom    3 type  1   force =    -0.10000000    0.00000000    0.20000000\n" + "     Total force =     0.300000     Total SCF correction =     0.000010\n" + "          total   stress  (Ry/bohr**3)                   (kbar)     P=       14.71\n" + "   0.00010000   0.00000000   0.00000000           14.71        0.00        0.00\n" + "   0.00000000   0.00010000   0.00000000            0.00       14.71        0.00\n" + "   0.00000000   0.00000000   0.00010000            0.00        0.00       14.71\n" + "CELL_PARAMETERS (angstrom)\n   4.1 0.0 0.0\n   0.5 5.1 0.0\n   0.0 1.0 6.1\n" + "ATOMIC_POSITIONS (angstrom)\nNa 1.1 2.0 3.0\nO 0.0 0.0 0.0\nH 0.0 0.0 0.98\n" + "!    total energy              =     -10.10000000 Ry\n";
 
-def main() -> Result<Unit, String> {
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
   let frames = try parse_xyz(XYZ + XYZ);
   assert(len(frames) == 2, "two frames");
   let f = frames[0];

@@ -1,13 +1,13 @@
 // Quantum ESPRESSO, the judge: writes the input of pw.x for a crystal, and reads every step of its
 // output back as frames, in the units of the challenge's file.
+import "std:list" as list;
 import "std:text" as txt;
 import "crystal.conforma";
+import "knowledge.conforma";
 
 // In eV and angstrom.
 const RYDBERG = 13.605693122994;
 const BOHR = 0.529177210903;
-
-const PSEUDO = ["h_pbe_v1.4", "o_pbe_v1.2", "na_pbe_v1.5", "cl_pbe_v1.4", "ca_pbe_v1", "zn_pbe_v1"];
 
 struct Settings {
   functional: String,
@@ -32,22 +32,14 @@ private def row(xs: List<Float>) -> String {
 }
 
 def pw_input(c: Crystal, s: Settings) -> String {
-  var present: List<Int> = [];
-  for k in 0 .. len(ELEMENTS) {
-    for kind in c.kinds {
-      if (kind == k) {
-        append(present, k);
-        break;
-      }
-    }
-  }
+  let present = list.keep(list.range(0, len(symbols())), fn(k: Int) => list.contains(c.kinds, k));
   var out = "&control\n calculation='" + s.task + "', pseudo_dir='/pseudo', outdir='./tmp', disk_io='none',\n" + " tprnfor=.true., tstress=.true., nstep=" + str(s.steps) + ", etot_conv_thr=1d-4, forc_conv_thr=1d-3\n/\n" + "&system\n ibrav=0, nat=" + str(c.size()) + ", ntyp=" + str(len(present)) + ", ecutwfc=" + fixed(s.cutoff, 1) + ", ecutrho=" + fixed(5.0 * s.cutoff, 1) + ", occupations='fixed',\n input_dft='" + s.functional + "'";
   if (s.d3 > 0) {
     out += ", vdw_corr='dft-d3', dftd3_version=" + str(s.d3);
   }
   out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.7, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.5\n/\nATOMIC_SPECIES\n";
   for k in present {
-    out += ELEMENTS[k] + " 1.0 " + PSEUDO[k] + ".uspp.F.UPF\n";
+    out += symbols()[k] + " 1.0 " + unwrap_or(said(k, "pseudopotential"), "") + "\n";
   }
   out += "CELL_PARAMETERS angstrom\n";
   for r in 0 .. 3 {
@@ -55,7 +47,7 @@ def pw_input(c: Crystal, s: Settings) -> String {
   }
   out += "ATOMIC_POSITIONS angstrom\n";
   for i in 0 .. c.size() {
-    out += ELEMENTS[c.kinds[i]] + row(slice(c.pos, 3 * i, 3 * i + 3));
+    out += symbols()[c.kinds[i]] + row(slice(c.pos, 3 * i, 3 * i + 3));
   }
   out += "K_POINTS automatic\n";
   // An even mesh is moved by half a step, off the centre: for an insulator it is then worth about twice

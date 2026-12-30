@@ -1,4 +1,5 @@
 // The versors close into the space groups they should, and crystals made by chance have them.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/potential.conforma";
 import "../src/chance.conforma";
@@ -9,7 +10,8 @@ import "../src/search.conforma";
 const HALF_TURN_Y = 5;
 
 // the coordinate of e3 e1
-def main() {
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
   let cell: Array<Float, 9> = [7, 0, 0, 0, 5, 0, -2, 0, 8];
   let inversion = ga_gp(ga_gp(ga_reflection([1.0, 0.0, 0.0], 0.0), ga_reflection([0.0, 1.0, 0.0], 0.0)), ga_reflection([0.0, 0.0, 1.0], 0.0));
   let turn = ga_rotor(ga_blade(3, HALF_TURN_Y), pi);
@@ -73,4 +75,5 @@ def main() {
   }
   assert(len(mixtures) > 2, "several mixtures, not " + str(len(mixtures)));
   print("groups close, and crystals have their symmetry");
+  return Ok();
 }

@@ -1,8 +1,11 @@
 // The search: many crystals, made by chance with symmetry or by shaking good ones, each relaxed on the
 // learned potential; what is left is the best of those that differ.
 import "std:list" as list;
+import "std:text" as txt;
+import "knowledge.conforma";
 import "crystal.conforma";
 import "neighbours.conforma";
+import "fingerprint.conforma";
 import "potential.conforma";
 import "relax.conforma";
 import "chance.conforma";
@@ -141,40 +144,74 @@ private def set_at(inout c: Crystal, i: Int, x: Vec) {
   }
 }
 
-// Two frames with the same energy for an atom within 0.2 meV and the same volume within 1 % are taken for
-// one crystal.
-private def alike(f: Frame, g: Frame) -> Bool {
-  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.room() / g.crystal.room() - 1.0) < 0.01;
+// Two crystals that lie within SAME of each other are one: found twice, they are at most 0.04 apart, and the
+// nearest two different ones met so far are 0.12 apart. The place of a known crystal is where DFT saw it; one
+// that a better potential would move is still to be found within NEARBY of there. Both are angles.
+const SAME = 0.07;
+const NEARBY = 0.45;
+
+private def alike(a: Vec, b: Vec) -> Bool {
+  return dot(a, b) > cos(SAME) * norm(a) * norm(b);
 }
 
-// Those of `found` worth asking DFT about. Left out are the crystals of `known`, where the potential leaves
-// them about where DFT saw them (one it moves by more than TOLD is worth another look), and what is LOOSE
-// beside them.
-def unseen(p: Potential, found: List<Frame>, known: List<Frame>) -> List<Frame> {
+// The tag of what is a crystal in the space of what is known.
+const CRYSTAL = "crystal";
+
+// The `most` lowest of `found` worth asking DFT about. Left out is what is LOOSE beside the known ones, and
+// what is one of them: a known crystal that lies near is relaxed as well, to see whether it comes to the same
+// place. One that falls by more than TOLD on its way is worth another look.
+def unseen(p: Potential, found: List<Frame>, known: List<Frame>, most: Int) -> List<Frame> with actor_io, approx_route {
   let m = monomials();
-  let ends = list.par_collect(known, fn(f: Frame) -> Option<Frame> {
-    let end = try settled_one(p, m, Some(f.crystal));
-    if (p.of(m, f.crystal).energy / float(f.crystal.size()) - end.each() > TOLD) {
-      return None;
-    }
-    return Some(end);
-  });
-  let seen = those_there(ends);
+  clear(Known, keep: ELEMENTS);
+  put(Known, list.collect(list.range(0, len(known)), fn(i: Int) => "#" + str(i)), at: list.par_collect(known, fn(f: Frame) => fingerprint(f.crystal)), tags: CRYSTAL);
   let room = list.fold(known, 0.0, fn(sum: Float, f: Frame) => sum + f.crystal.room()) / float(len(known));
-  return list.keep(found, fn(f: Frame) => f.crystal.room() < LOOSE * room && !list.any(seen, fn(g: Frame) => alike(f, g)));
+  var ends: Map<String, Option<Vec>> = [:];
+  var out: List<Frame> = [];
+  for f in best(found, len(found)) {
+    if (len(out) == most) {
+      break;
+    }
+    if (f.crystal.room() > LOOSE * room) {
+      continue;
+    }
+    let place = fingerprint(f.crystal);
+    let near = list.collect(nearest(Known, place, within: NEARBY, tag: CRYSTAL), fn(h: Hit<Known>) => h.name);
+    let new = list.keep(near, fn(name: String) => !has(ends, name));
+    let places = list.par_collect(new, fn(name: String) => still(p, m, known[unwrap_or(txt.parse_int(slice(name, 1, len(name))), 0)]));
+    for k in 0 .. len(new) {
+      ends[new[k]] = places[k];
+    }
+    let same = list.any(near, fn(name: String) => match (ends[name]) {
+      Some(end) => alike(end, place),
+      None => false,
+    });
+    if (!same) {
+      append(out, f);
+    }
+  }
+  return out;
+}
+
+// Where a known crystal lies once the potential has relaxed it; None when that is news.
+private def still(p: Potential, m: Monomials, f: Frame) -> Option<Vec> {
+  let end = try settled_one(p, m, Some(f.crystal));
+  if (p.of(m, f.crystal).energy / float(f.crystal.size()) - end.each() > TOLD) {
+    return None;
+  }
+  return Some(fingerprint(end.crystal));
 }
 
 // The frames by their energy for an atom, lowest first, each crystal once.
 def best(frames: List<Frame>, most: Int) -> List<Frame> {
-  let order = list.sorted_by(frames, fn(a: Frame, b: Frame) => a.each() < b.each());
-  var out: List<Frame> = [];
-  for f in order {
-    if (!list.any(out, fn(g: Frame) => alike(f, g))) {
-      append(out, f);
-      if (len(out) == most) {
-        break;
-      }
+  let places = list.par_collect(frames, fn(f: Frame) => fingerprint(f.crystal));
+  var taken: List<Int> = [];
+  for i in list.sorted_by(list.range(0, len(frames)), fn(a: Int, b: Int) => frames[a].each() < frames[b].each()) {
+    if (len(taken) == most) {
+      break;
+    }
+    if (!list.any(taken, fn(j: Int) => alike(places[i], places[j]))) {
+      append(taken, i);
     }
   }
-  return out;
+  return list.collect(taken, fn(i: Int) => frames[i]);
 }

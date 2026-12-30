@@ -1,5 +1,6 @@
 // The potential's forces and stress are the slopes of its energy, and it does not see which way a
 // crystal is turned, which atom comes first, or which image of an atom is written down.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/potential.conforma";
 
@@ -26,7 +27,8 @@ def near(name: String, a: Float, b: Float, most: Float) {
   assert(abs(a - b) <= most, name + ": " + str(a, 10) + " is not " + str(b, 10));
 }
 
-def main() {
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
   var lessons: List<Lesson> = [];
   for seed in 0 .. 6 {
     append(lessons, Lesson(made_up(seed), Trust(0.01, 0.1, 0.01)));
@@ -69,4 +71,5 @@ def main() {
   }
   near("swapped and moved", p.of(m, other).energy, here.energy, 1e-9);
   print("the potential's slopes and symmetries hold");
+  return Ok();
 }

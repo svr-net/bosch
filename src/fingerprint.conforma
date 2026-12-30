@@ -1,0 +1,56 @@
+// Where a crystal lies among crystals: how many atoms of each kind lie at each distance from each kind, less
+// what there would be were they strewn evenly. It does not depend on which cell the crystal is told in, how
+// it is turned, or in which order its atoms come: a crystal found twice lies twice at one place.
+import "crystal.conforma";
+import "neighbours.conforma";
+
+// For each pair of kinds PLACES distances are looked at, from NEAR on and APART from each other, each
+// SHARP wide, in angstrom. Closer than NEAR is only a hydrogen on its oxygen, which every crystal has.
+const NEAR = 1.2;
+const APART = 0.18;
+const PLACES = 24;
+const SHARP = 0.15;
+
+// PAIRS * PLACES.
+const FINGERPRINT = 240;
+
+def fingerprint(c: Crystal) -> Vec {
+  // exp(-(r - at)^2 / (2 SHARP^2)) for all places `at` is one kernel of the terms in at, r at and r^2.
+  var one: Vec = [];
+  var steep: Vec = [];
+  var start: Vec = [];
+  for k in 0 .. PLACES {
+    let r = NEAR + APART * float(k);
+    append(one, 1.0);
+    append(steep, r / (SHARP * SHARP));
+    append(start, -0.5 * r * r / (SHARP * SHARP));
+  }
+  var found: List<Vec> = [];
+  for pair in 0 .. PAIRS {
+    append(found, steep * 0.0);
+  }
+  var atoms: Array<Float, 4> = [0.0; 4];
+  let around = bonds(c, REACH);
+  for i in 0 .. c.size() {
+    atoms[species_of(c.kinds[i])] += 1.0;
+    for b in around[i] {
+      found[pair_of(species_of(c.kinds[i]), b.species)] += exp(start + steep * b.r - one * (0.5 * b.r * b.r / (SHARP * SHARP)));
+    }
+  }
+  var out: Vec = [];
+  for a in 0 .. SPECIES {
+    for b in 0 .. a + 1 {
+      let ways = atoms[a] * atoms[b] * match (a == b) {
+        true => 1.0,
+        false => 2.0,
+      };
+      for k in 0 .. PLACES {
+        // Over the distance and the root of the number of pairs, chance alone would make each as large.
+        let r = NEAR + APART * float(k);
+        let even = ways * 4.0 * pi * r * r * SHARP * sqrt(2.0 * pi) / c.volume();
+        append(out, (found[pair_of(a, b)][k] - even) * (1.0 - r * r / (REACH * REACH)) / (r * sqrt(max(ways, 1.0))));
+      }
+    }
+  }
+  return out;
+}

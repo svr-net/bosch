@@ -10,6 +10,7 @@ set -eu
 frames=$1 out=$2 task=$3 steps=$4 jobs=$5
 export FRAMES="$frames" TASK="$task" STEPS="$steps" D3="${6:-4}" CUTOFF="${7:-40}" SPACING="${8:-0.7}"
 export BOSCH DFT="${DFT:-bosch-dft}" LIMIT="${LIMIT:-3000}"
+export BOSCH_ELEMENTS="${BOSCH_ELEMENTS:-$(cd "$(dirname "$0")/.." && pwd)/knowledge/elements.part}"
 mkdir -p "$out"
 OUT=$(cd "$out" && pwd)
 export OUT

@@ -13,6 +13,7 @@
 set -eu
 dir=$1 frames=$2 rounds=$3 grow=$4 shake=$5 judged=$6
 here=$(cd "$(dirname "$0")" && pwd)
+export BOSCH_ELEMENTS="${BOSCH_ELEMENTS:-$here/knowledge/elements.part}"
 references=${REFERENCES:-200}
 jobs=${JOBS:-4}
 half=$((judged / 2))

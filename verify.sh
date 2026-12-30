@@ -10,6 +10,7 @@
 set -eu
 dir=$1 frames=$2 candidates=$3
 here=$(cd "$(dirname "$0")" && pwd)
+export BOSCH_ELEMENTS="${BOSCH_ELEMENTS:-$here/knowledge/elements.part}"
 jobs=${JOBS:-4}
 mkdir -p "$dir"
 { "$BOSCH" thin "$frames" 1; cat "$candidates"; } > "$dir/start.xyz"

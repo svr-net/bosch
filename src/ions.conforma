@@ -2,8 +2,10 @@
 // potential. It is right about what the learned part does not see: far away, that charges attract; close
 // by, that ions do not go through each other. So a crystal unlike any the potential was fitted to still
 // behaves as a crystal.
+import "std:list" as list;
 import "crystal.conforma";
 import "neighbours.conforma";
+import "knowledge.conforma";
 
 // eV angstrom, of two unit charges.
 const COULOMB = 14.399645;
@@ -13,19 +15,13 @@ const COULOMB = 14.399645;
 const SPLIT = 0.73;
 const FAR = 6.3;
 
-// Charges of about half the formal ones, as ions that polarise screen each other. The metal's is what
-// leaves the crystal neutral.
-const CHARGE_H = 0.2;
-const CHARGE_O = -0.4;
-const CHARGE_CL = -0.4;
+// The species whose charge is what leaves the crystal neutral.
+const METAL = 3;
 
 // The shells push each other away with SHELL * exp((radius + radius - r) / SOFT) (Huggins and Mayer),
 // in eV and angstrom.
 const SHELL = 0.21;
 const SOFT = 0.31;
-
-// By the kind of atom: H, O, Na, Cl, Ca, Zn.
-const RADII: List<Float> = [0.25, 1.35, 1.17, 1.585, 1.42, 1.1];
 
 // How a hydrogen is held, in angstrom and eV/angstrom^2.
 const HELD = 1.15;
@@ -33,24 +29,13 @@ const FREE = 1.3;
 const HOLD = 200.0;
 
 private def charges(c: Crystal) -> List<Float> {
-  var others = 0.0;
-  var metals = 0.0;
-  let of: List<Float> = [CHARGE_H, CHARGE_O, CHARGE_CL, 0.0];
-  for kind in c.kinds {
-    others += of[species_of(kind)];
-    if (species_of(kind) == 3) {
-      metals += 1.0;
-    }
-  }
-  var out: List<Float> = [];
-  for kind in c.kinds {
-    if (species_of(kind) == 3) {
-      append(out, 0.0 - others / metals);
-    } else {
-      append(out, of[species_of(kind)]);
-    }
-  }
-  return out;
+  let others = list.keep(c.kinds, fn(kind: Int) => species_of(kind) != METAL);
+  let left = 0.0 - list.fold(others, 0.0, fn(sum: Float, kind: Int) => sum + charge(kind));
+  let each = left / float(c.size() - len(others));
+  return list.collect(c.kinds, fn(kind: Int) => match (species_of(kind) == METAL) {
+    true => each,
+    false => charge(kind),
+  });
 }
 
 // What is left of a charge at the distance x / SPLIT when a cloud of the same charge hides it: the
@@ -207,9 +192,10 @@ def ions(c: Crystal, around: List<List<Bond>>, strength: Float) -> Measured {
   for k in 0 .. 9 {
     sum.stress[k] *= strength;
   }
+  let shells = list.collect(c.kinds, shell);
   for i in 0 .. c.size() {
     for b in around[i] {
-      let e = 0.5 * SHELL * exp((RADII[c.kinds[i]] + RADII[c.kinds[b.to]] - b.r) / SOFT);
+      let e = 0.5 * SHELL * exp((shells[i] + shells[b.to] - b.r) / SOFT);
       let slope = 0.0 - e / SOFT;
       sum.energy += e;
       push_bond(b, i, [slope * b.u[0], slope * b.u[1], slope * b.u[2]], inout sum);

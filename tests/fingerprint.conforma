@@ -1,0 +1,33 @@
+// A crystal lies at one place however it is written down: in a larger cell, turned, from another corner, its
+// atoms in another order. A little squeezed it lies near by, and another crystal lies far.
+import "../src/knowledge.conforma";
+import "../src/crystal.conforma";
+import "../src/fingerprint.conforma";
+
+def apart(a: Crystal, b: Crystal) -> Float {
+  let x = fingerprint(a);
+  let y = fingerprint(b);
+  return acos(min(1.0, dot(x, y) / (norm(x) * norm(y))));
+}
+
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
+  let h = 2.8;
+  let cubic = Crystal("cubic", [2.0 * h, 0, 0, 0, 2.0 * h, 0, 0, 0, 2.0 * h], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0, h, h, h, 0, h, h, h, 0, h, 0, 0, 0, h, 0, 0, 0, h, h, h, h]);
+  let small = Crystal("small", [0, h, h, h, 0, h, h, h, 0], [3, 2], [0.3 + h, 0.1, 0.2, 0.3, 0.1, 0.2]);
+  assert(apart(cubic, small) < 1e-6, "two cells of one crystal are " + str(apart(cubic, small)) + " apart");
+  let turn: Array<Float, 9> = [0.6, 0.8, 0, -0.8, 0.6, 0, 0, 0, 1];
+  var turned = small;
+  turned.cell = product(small.cell, turn);
+  turned.pos = transformed(small.pos, turn);
+  assert(apart(turned, small) < 1e-6, "turned, a crystal stays where it is");
+  let s = 0.995;
+  let squeezed = Crystal("squeezed", [0, s * h, s * h, s * h, 0, s * h, s * h, s * h, 0], [3, 2], [s * h, 0, 0, 0, 0, 0]);
+  // The same ions as in cesium chloride: each among eight of the others.
+  let a = 3.5;
+  let other = Crystal("other", [a, 0, 0, 0, a, 0, 0, 0, a], [3, 2], [0, 0, 0, 0.5 * a, 0.5 * a, 0.5 * a]);
+  assert(apart(squeezed, small) < 0.15, "a little squeezed it is " + str(apart(squeezed, small)) + " off");
+  assert(apart(other, small) > 0.6, "another crystal is only " + str(apart(other, small)) + " off");
+  print("a crystal lies at one place, others far from it");
+  return Ok();
+}

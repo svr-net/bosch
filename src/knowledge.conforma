@@ -1,0 +1,86 @@
+// What the solver knows, in one space:
+//
+//   the sphere "elements"   what is the same for every crystal: the elements, in the order the numbers of atoms
+//                           go by, and what each is taken for. It is a file of the space's own bytes
+//                           (knowledge/elements.part), loaded as it is; `bosch element` changes it.
+//   the crystals            those DFT has spoken of, each where its fingerprint puts it, by the number of its
+//                           record ("#17") and tagged CRYSTAL (search.conforma).
+//
+// An element's tags say what the code asks for by name:
+//
+//   species:3               whom the learned potential takes it for: 0 hydrogen, 1 oxygen, 2 chlorine, 3 a metal
+//   shell:1.17              the radius of its hard shell, in angstrom
+//   charge:0.2              its charge; a metal has none, and takes what leaves the crystal neutral
+//   pseudopotential:...     the file DFT knows it by
+import "std:list" as list;
+import "std:text" as txt;
+
+// How many numbers a fingerprint has (fingerprint.conforma).
+space Known {
+  dim: 240,
+  seed: 1,
+}
+
+const ELEMENTS = "elements";
+
+// The file of the elements: the one BOSCH_ELEMENTS names, else that of the repository the program is run in.
+def elements_path() -> String with io {
+  return unwrap_or(env("BOSCH_ELEMENTS"), "knowledge/elements.part");
+}
+
+// The elements loaded: whatever asks for one below needs this done first.
+def know_elements() -> Result<Unit, String> with actor_io, io {
+  if (!file_exists(elements_path())) {
+    return Err("no elements at " + elements_path() + ": set BOSCH_ELEMENTS to where knowledge/elements.part is");
+  }
+  try load(Known, elements_path());
+  return Ok();
+}
+
+// The symbols of the elements: the place of one in this list is its number in a crystal.
+kept def symbols() -> List<String> {
+  return list.collect(match all (ELEMENTS) -["has"]-> () in fixed Known, fn(l: List<String>) => l[2]);
+}
+
+// What the tag `what` of an element says.
+kept def said(kind: Int, what: String) -> Option<String> {
+  for t in tags(fixed Known, symbols()[kind]) {
+    if (txt.starts_with(t, what + ":")) {
+      return Some(slice(t, len(what) + 1, len(t)));
+    }
+  }
+  return None;
+}
+
+kept def species_of(kind: Int) -> Int {
+  return int(number_of(kind, "species"));
+}
+
+kept def shell(kind: Int) -> Float {
+  return number_of(kind, "shell");
+}
+
+kept def charge(kind: Int) -> Float {
+  return number_of(kind, "charge");
+}
+
+private def number_of(kind: Int, what: String) -> Float {
+  let x = unwrap_or(parse_float(unwrap_or(said(kind, what), "")), 0.0 / 0.0);
+  assert(!is_nan(x), "the elements do not say the " + what + " of " + symbols()[kind]);
+  return x;
+}
+
+// An element put in, or what is said of it changed, and the file written again.
+def tell_element(symbol: String, says: List<String>) -> Result<Unit, String> with actor_io, io {
+  if (grade(Known, ELEMENTS) == 0) {
+    put(Known, ELEMENTS);
+  }
+  if (grade(Known, symbol) == 0) {
+    put(Known, symbol, in: ELEMENTS);
+    link(Known, ELEMENTS, "has", symbol);
+  }
+  remove(Known, symbol, tags: tags(Known, symbol));
+  put(Known, symbol, tags: says);
+  try save(Known, elements_path(), in: ELEMENTS);
+  return Ok();
+}

@@ -1,5 +1,6 @@
 // The search gives each crystal once, lowest first, leaves out what DFT has seen already, and does not
 // take a crystal that comes apart.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/neighbours.conforma";
 import "../src/potential.conforma";
@@ -11,7 +12,8 @@ def salt(length: Float) -> Crystal {
   return Crystal("salt", [length, 0, 0, 0, length, 0, 0, 0, length], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0, h, h, h, 0, h, h, h, 0, h, 0, 0, 0, h, 0, 0, 0, h, h, h, h]);
 }
 
-def main() {
+def main() -> Result<Unit, String> with actor_io, approx_route, io {
+  try know_elements();
   let p = Potential(0.0, 4.0, [1.5; 10], [], [[], [], [], []], [0.0; PAIR_TERMS]);
   let m = monomials();
   let starts = [salt(5.9), salt(6.0), shaken(salt(6.0), 3)];
@@ -24,7 +26,8 @@ def main() {
   // Judged where the potential leaves it, it is known; judged squeezed, it is worth another look.
   let at_rest = Frame(one[0].crystal, p.of(m, one[0].crystal));
   let off_rest = Frame(salt(5.8), p.of(m, salt(5.8)));
-  assert(len(unseen(p, one, [at_rest])) == 0, "a known crystal is left out");
-  assert(len(unseen(p, one, [off_rest])) == 1, "one that was seen elsewhere is not");
+  assert(len(unseen(p, one, [at_rest], 3)) == 0, "a known crystal is left out");
+  assert(len(unseen(p, one, [off_rest], 3)) == 1, "one that was seen elsewhere is not");
   print("the search gives new crystals, each once");
+  return Ok();
 }

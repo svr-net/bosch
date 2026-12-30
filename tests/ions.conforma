@@ -1,15 +1,17 @@
 // The energy of charges in rock salt is known to many digits (Madelung's constant), whatever the cell
 // it is written in. And a hydrogen that leaves its oxygen for another is pulled back.
+import "../src/knowledge.conforma";
 import "../src/crystal.conforma";
 import "../src/neighbours.conforma";
 import "../src/ions.conforma";
 
 const MADELUNG = 1.7475645946;
 
-def main() {
+def main() -> Result<Unit, String> with actor_io, io {
+  try know_elements();
   let a = 5.6;
   let h = 0.5 * a;
-  let wanted = 0.0 - MADELUNG * COULOMB * CHARGE_CL * CHARGE_CL / h;
+  let wanted = 0.0 - MADELUNG * COULOMB * charge(3) * charge(3) / h;
   let cubic = Crystal("cubic", [a, 0, 0, 0, a, 0, 0, 0, a], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0, h, h, h, 0, h, h, h, 0, h, 0, 0, 0, h, 0, 0, 0, h, h, h, h]);
   let small = Crystal("small", [0, h, h, h, 0, h, h, h, 0], [2, 3], [0.3, 0.1, 0.2, 0.3 + h, 0.1, 0.2]);
   for c in [cubic, small] {
@@ -35,4 +37,5 @@ def main() {
   assert(abs(shared(1.0)) < 1e-6, "nothing holds a hydrogen in its place: " + str(shared(1.0)));
   assert(shared(1.25) > 2.0, "it does not go over: " + str(shared(1.25)));
   print("the charges of rock salt have Madelung's energy");
+  return Ok();
 }

@@ -1,5 +1,7 @@
 // Who is near whom in a crystal, and what a pull along such a bond does.
+import "std:list" as list;
 import "crystal.conforma";
+import "knowledge.conforma";
 
 const REACH = 5.5;
 const SPECIES = 4;
@@ -10,15 +12,6 @@ struct Bond {
   species: Int,
   r: Float,
   u: Array<Float, 3>,
-}
-
-def species_of(kind: Int) -> Int {
-  return match (kind) {
-    0 => 0,
-    1 => 1,
-    3 => 2,
-    _ => 3,
-  };
 }
 
 def pair_of(a: Int, b: Int) -> Int {
@@ -34,6 +27,7 @@ def bonds(c: Crystal, reach: Float) -> List<List<Bond>> {
     images[r] = int(ceil(reach / plane_gap(c.cell, r))) + 1;
   }
   let inside = wrapped(c);
+  let species = list.collect(c.kinds, species_of);
   var out: List<List<Bond>> = [];
   for i in 0 .. c.size() {
     append(out, []);
@@ -53,7 +47,7 @@ def bonds(c: Crystal, reach: Float) -> List<List<Bond>> {
             let r2 = x * x + y * y + z * z;
             if (r2 < reach * reach && r2 > 0.000001) {
               let r = sqrt(r2);
-              append(out[i], Bond(j, species_of(c.kinds[j]), r, [x / r, y / r, z / r]));
+              append(out[i], Bond(j, species[j], r, [x / r, y / r, z / r]));
             }
           }
         }
