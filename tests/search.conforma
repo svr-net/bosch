@@ -1,0 +1,30 @@
+// The search gives each crystal once, lowest first, leaves out what DFT has seen already, and does not
+// take a crystal that comes apart.
+import "../src/crystal.conforma";
+import "../src/neighbours.conforma";
+import "../src/potential.conforma";
+import "../src/search.conforma";
+
+// Rock salt of ions and nothing else, which is at rest with a cell of about 6.1 angstrom.
+def salt(length: Float) -> Crystal {
+  let h = 0.5 * length;
+  return Crystal("salt", [length, 0, 0, 0, length, 0, 0, 0, length], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0, h, h, h, 0, h, h, h, 0, h, 0, 0, 0, h, 0, 0, 0, h, h, h, h]);
+}
+
+def main() {
+  let p = Potential(0.0, 4.0, [1.5; 10], [], [[], [], [], []], [0.0; PAIR_TERMS]);
+  let m = monomials();
+  let starts = [salt(5.9), salt(6.0), shaken(salt(6.0), 3)];
+  let found = relaxed(p, starts);
+  assert(len(found) == 3, "all three settle, not " + str(len(found)));
+  let one = best(found, 3);
+  assert(len(one) == 1, "they are one crystal, not " + str(len(one)));
+  let squeezed = salt(5.4);
+  assert(len(relaxed(p, [squeezed])) == 0, "a crystal that swells too much is not taken");
+  // Judged where the potential leaves it, it is known; judged squeezed, it is worth another look.
+  let at_rest = Frame(one[0].crystal, p.of(m, one[0].crystal));
+  let off_rest = Frame(salt(5.8), p.of(m, salt(5.8)));
+  assert(len(unseen(p, one, [at_rest])) == 0, "a known crystal is left out");
+  assert(len(unseen(p, one, [off_rest])) == 1, "one that was seen elsewhere is not");
+  print("the search gives new crystals, each once");
+}

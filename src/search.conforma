@@ -11,6 +11,9 @@ import "symmetry.conforma";
 const CALM = 0.01;
 const LONGEST = 600;
 
+// How many times its first volume a crystal may take before it has come apart.
+const SWOLLEN = 1.3;
+
 // eV for an atom: a crystal that falls by less from where DFT saw it is still the one DFT saw.
 const TOLD = 0.002;
 
@@ -20,7 +23,7 @@ private def settled_one(p: Potential, m: Monomials, made: Option<Crystal>) -> Op
   let rough = relax(p, m, c, 0.05, LONGEST);
   // The cell may have become a skew one, whose first frame is far: begin again from where it is.
   let r = relax(p, m, rough.frame.crystal, CALM, LONGEST);
-  if (!r.settled) {
+  if (!r.settled || r.frame.crystal.volume() > SWOLLEN * c.volume()) {
     return None;
   }
   return Some(r.frame);
@@ -120,10 +123,10 @@ private def set_at(inout c: Crystal, i: Int, x: Vec) {
   }
 }
 
-// Two frames with the same energy for an atom within 0.2 meV and the same volume within 0.3 % are taken for
+// Two frames with the same energy for an atom within 0.2 meV and the same volume within 1 % are taken for
 // one crystal.
 private def alike(f: Frame, g: Frame) -> Bool {
-  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.003;
+  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.01;
 }
 
 // Those of `found` that DFT has nothing new to say about left out: the crystals of `known` that the
