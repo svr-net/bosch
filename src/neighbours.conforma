@@ -1,0 +1,84 @@
+// Who is near whom in a crystal, and what a pull along such a bond does.
+import "crystal.conforma";
+
+const REACH = 5.5;
+const SPECIES = 4;
+const PAIRS = 10;
+
+struct Bond {
+  to: Int,
+  species: Int,
+  r: Float,
+  u: Array<Float, 3>,
+}
+
+def species_of(kind: Int) -> Int {
+  return match (kind) {
+    0 => 0,
+    1 => 1,
+    3 => 2,
+    _ => 3,
+  };
+}
+
+def pair_of(a: Int, b: Int) -> Int {
+  let lo = min(a, b);
+  let hi = max(a, b);
+  return hi * (hi + 1) / 2 + lo;
+}
+
+// The bonds of each atom, to every image of every atom within reach.
+def bonds(c: Crystal, reach: Float) -> List<List<Bond>> {
+  var images: Array<Int, 3> = [0; 3];
+  for r in 0 .. 3 {
+    images[r] = int(ceil(reach / plane_gap(c.cell, r))) + 1;
+  }
+  let inside = wrapped(c);
+  var out: List<List<Bond>> = [];
+  for i in 0 .. c.size() {
+    append(out, []);
+  }
+  for a in 0 - images[0] .. images[0] + 1 {
+    for b in 0 - images[1] .. images[1] + 1 {
+      for d in 0 - images[2] .. images[2] + 1 {
+        var move: Array<Float, 3> = [0.0; 3];
+        for k in 0 .. 3 {
+          move[k] = float(a) * c.cell[k] + float(b) * c.cell[3 + k] + float(d) * c.cell[6 + k];
+        }
+        for i in 0 .. c.size() {
+          for j in 0 .. c.size() {
+            let x = inside[3 * j] + move[0] - inside[3 * i];
+            let y = inside[3 * j + 1] + move[1] - inside[3 * i + 1];
+            let z = inside[3 * j + 2] + move[2] - inside[3 * i + 2];
+            let r2 = x * x + y * y + z * z;
+            if (r2 < reach * reach && r2 > 0.000001) {
+              let r = sqrt(r2);
+              append(out[i], Bond(j, species_of(c.kinds[j]), r, [x / r, y / r, z / r]));
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The positions, each moved by whole lattice vectors into the cell.
+def wrapped(c: Crystal) -> List<Float> {
+  var f = transformed(c.pos, inverse(c.cell));
+  for i in 0 .. len(f) {
+    f[i] = f[i] - floor(f[i]);
+  }
+  return transformed(f, c.cell);
+}
+
+// `d` is dE by the vector of the bond from atom `at`.
+def push_bond(b: Bond, at: Int, d: Array<Float, 3>, inout into: Measured) {
+  for a in 0 .. 3 {
+    into.forces[3 * at + a] += d[a];
+    into.forces[3 * b.to + a] -= d[a];
+    for e in 0 .. 3 {
+      into.stress[3 * a + e] += d[a] * b.r * b.u[e];
+    }
+  }
+}

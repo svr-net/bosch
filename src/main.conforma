@@ -12,7 +12,7 @@ system {
   threads: 4,
 }
 
-const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL D3 CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES...                               fits a potential to frames\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed";
+const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL D3 CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES JUDGED...                        fits a potential to the frames of the challenge and those judged here\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed\n" + "  unseen POTENTIAL FOUND KEEP KNOWN...                               the lowest of the found that are not known yet";
 
 def load(path: String) -> Result<List<Frame>, String> with io {
   let data = try files.read_file(path);
@@ -45,6 +45,20 @@ def show(frames: List<Frame>) -> Result<Unit, String> with io {
   return Ok();
 }
 
+// The last step of each frame's run, DIR/<index>.xyz; a run that gave no step is told and left out.
+def last_steps(frames: List<Frame>, dir: String) -> Result<List<Frame>, String> with io {
+  var out: List<Frame> = [];
+  for i in 0 .. len(frames) {
+    let steps = try load(dir + "/" + str(i) + ".xyz");
+    if (len(steps) > 0) {
+      append(out, steps[len(steps) - 1]);
+    } else {
+      try write(stderr(), "no step of frame " + str(i) + " (" + frames[i].crystal.tag + ")\n");
+    }
+  }
+  return Ok(out);
+}
+
 def whole(s: String) -> Result<Int, String> {
   return match (txt.parse_int(s)) {
     Some(n) => Ok(n),
@@ -57,6 +71,32 @@ def decimal(s: String) -> Result<Float, String> {
     Some(x) => Ok(x),
     None => Err("a number is wanted, not " + s),
   };
+}
+
+// What to learn from: the frames judged here, and those of the challenge. Its DFT is not quite the one of
+// the judge: what the two give the same crystals differs by a constant, taken off here, and by a little
+// that varies, so its frames may be missed by more.
+def lessons(told: List<Frame>, judged: List<Frame>) -> List<Lesson> {
+  var out: List<Lesson> = [];
+  var shift = 0.0;
+  var both = 0;
+  for j in judged {
+    append(out, Lesson(j, Trust(0.001, 0.05, 0.002)));
+    for f in told {
+      if (f.crystal.tag == j.crystal.tag && abs(f.crystal.volume() - j.crystal.volume()) < 1e-4) {
+        shift += j.measured.energy - f.measured.energy;
+        both += 1;
+      }
+    }
+  }
+  if (both > 0) {
+    for f in told {
+      var moved = f;
+      moved.measured.energy += shift / float(both);
+      append(out, Lesson(moved, Trust(0.003, 0.15, 0.008)));
+    }
+  }
+  return out;
 }
 
 // How far a potential is from what frames say: the root of the mean square of what it misses, for the
@@ -83,7 +123,7 @@ def score(p: Potential, frames: List<Frame>) -> String {
 }
 
 def main(args: List<String>) -> Result<Unit, String> with io {
-  let least = ["pw-input": 9, "pw-read": 4, "learn": 4, "score": 3, "grow": 6, "shake": 6, "settle": 4, "distort": 4, "thin": 3, "lowest": 3, "table": 2];
+  let least = ["pw-input": 9, "pw-read": 4, "learn": 5, "score": 3, "grow": 6, "shake": 6, "settle": 4, "unseen": 5, "distort": 4, "thin": 3, "lowest": 3, "table": 2, "ends": 3, "compare": 4];
   if (len(args) == 0 || len(args) < unwrap_or(get(least, args[0]), 1000)) {
     return Err(USAGE);
   }
@@ -101,10 +141,10 @@ def main(args: List<String>) -> Result<Unit, String> with io {
       }
     }
     "learn" => {
-      let frames = try load_all(slice(args, 3, len(args)));
+      let judged = try load_all(slice(args, 4, len(args)));
       let started = clock_ns();
-      let p = fit(frames, Trust(0.001, 0.05, 0.002), try whole(args[2]));
-      print("fitted to", score(p, frames), "in", clock.elapsed(started));
+      let p = fit(lessons(try load(args[3]), judged), try whole(args[2]));
+      print("fitted to", score(p, judged), "in", clock.elapsed(started));
       try files.write_file(args[1], pack(p));
     }
     "grow" => {
@@ -134,6 +174,19 @@ def main(args: List<String>) -> Result<Unit, String> with io {
         print(fixed(f.each(), 5), "eV/atom", fixed(f.crystal.volume() / float(f.crystal.size()), 2), "angstrom^3/atom", f.crystal.formula(), f.crystal.tag);
       }
     }
+    "ends" => {
+      for f in try last_steps(try load(args[1]), args[2]) {
+        try write(stdout(), f.xyz());
+      }
+    }
+    "compare" => {
+      let first = (try load(args[1]))[0];
+      let found = try last_steps(try load(args[2]), args[3]);
+      for f in list.sorted_by(found, fn(a: Frame, b: Frame) => a.each() < b.each()) {
+        let below = f.each() - found[0].each();
+        print(fixed(first.each() + below, 4), "eV/atom,", fixed(1000.0 * below, 1), "meV/atom from the best of the challenge,", f.crystal.tag);
+      }
+    }
     "distort" => {
       let from = crystals(try load(args[1]));
       let seed = try whole(args[3]);
@@ -141,6 +194,10 @@ def main(args: List<String>) -> Result<Unit, String> with io {
         let c = shaken(from[(seed + i) % len(from)], seed + i);
         try write(stdout(), Frame(c, Measured(0.0, [], [0.0; 9])).xyz());
       }
+    }
+    "unseen" => {
+      let p = try load_potential(args[1]);
+      try show(best(unseen(p, try load(args[2]), try load_all(slice(args, 4, len(args)))), try whole(args[3])));
     }
     "settle" => {
       try show(best(relaxed(try load_potential(args[1]), crystals(try load(args[2]))), try whole(args[3])));

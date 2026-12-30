@@ -1,0 +1,28 @@
+// The energy of charges in rock salt is known to many digits (Madelung's constant), whatever the cell
+// it is written in.
+import "../src/crystal.conforma";
+import "../src/neighbours.conforma";
+import "../src/ions.conforma";
+
+const MADELUNG = 1.7475645946;
+
+def main() {
+  let a = 5.6;
+  let h = 0.5 * a;
+  let wanted = 0.0 - MADELUNG * COULOMB * CHARGE_CL * CHARGE_CL / h;
+  let cubic = Crystal("cubic", [a, 0, 0, 0, a, 0, 0, 0, a], [2, 2, 2, 2, 3, 3, 3, 3], [0, 0, 0, 0, h, h, h, 0, h, h, h, 0, h, 0, 0, 0, h, 0, 0, 0, h, h, h, h]);
+  let small = Crystal("small", [0, h, h, h, 0, h, h, h, 0], [2, 3], [0.3, 0.1, 0.2, 0.3 + h, 0.1, 0.2]);
+  for c in [cubic, small] {
+    let m = coulomb(c, bonds(c, REACH));
+    let each = m.energy / float(c.size() / 2);
+    assert(abs(each - wanted) < 1e-4, c.tag + ": " + str(each, 9) + " is not " + str(wanted, 9));
+    // The energy goes as one over the length, so dE/dstrain along an axis is a third of its opposite.
+    for k in 0 .. 3 {
+      assert(abs(m.stress[4 * k] + m.energy / 3.0) < 1e-3, "the pull inward");
+    }
+    for f in m.forces {
+      assert(abs(f) < 1e-3, "every ion is where nothing pulls");
+    }
+  }
+  print("the charges of rock salt have Madelung's energy");
+}

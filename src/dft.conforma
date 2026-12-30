@@ -3,10 +3,10 @@
 import "std:text" as txt;
 import "crystal.conforma";
 
+// In eV and angstrom.
 const RYDBERG = 13.605693122994;
-// eV
 const BOHR = 0.529177210903;
-// angstrom
+
 const PSEUDO = ["h_pbe_v1.4", "o_pbe_v1.2", "na_pbe_v1.5", "cl_pbe_v1.4", "ca_pbe_v1", "zn_pbe_v1"];
 
 struct Settings {

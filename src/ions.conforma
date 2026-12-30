@@ -1,0 +1,148 @@
+// A crystal as ions: point charges, by Ewald's sum, in hard shells. This is the backbone of the learned
+// potential, and is not fitted. It is right about what the learned part does not see: far away, that
+// charges attract; close by, that ions do not go through each other. So a crystal unlike any the
+// potential was fitted to still behaves as a crystal.
+import "crystal.conforma";
+import "neighbours.conforma";
+
+// eV angstrom, of two unit charges.
+const COULOMB = 14.399645;
+
+// Where Ewald's sum is split, and the longest wave of its far part, 1/angstrom: what is beyond REACH in
+// the near part, and beyond FAR in the far one, is then about 1e-8 of the whole.
+const SPLIT = 0.73;
+const FAR = 6.3;
+
+// Charges a little below the formal ones, as electrons shared between ions make them. The metal's is
+// what leaves the crystal neutral.
+const CHARGE_H = 0.4;
+const CHARGE_O = -0.8;
+const CHARGE_CL = -0.8;
+
+// The shells push each other away with SHELL * exp((radius + radius - r) / SOFT) (Huggins and Mayer),
+// in eV and angstrom.
+const SHELL = 0.21;
+const SOFT = 0.31;
+
+// By the kind of atom: H, O, Na, Cl, Ca, Zn.
+const RADII: List<Float> = [0.25, 1.35, 1.17, 1.585, 1.42, 1.1];
+
+private def charges(c: Crystal) -> List<Float> {
+  var others = 0.0;
+  var metals = 0.0;
+  let of: List<Float> = [CHARGE_H, CHARGE_O, CHARGE_CL, 0.0];
+  for kind in c.kinds {
+    others += of[species_of(kind)];
+    if (species_of(kind) == 3) {
+      metals += 1.0;
+    }
+  }
+  var out: List<Float> = [];
+  for kind in c.kinds {
+    if (species_of(kind) == 3) {
+      append(out, 0.0 - others / metals);
+    } else {
+      append(out, of[species_of(kind)]);
+    }
+  }
+  return out;
+}
+
+// What is left of a charge at the distance x / SPLIT when a cloud of the same charge hides it: the
+// complementary error function, from the series whose terms are all above 0.
+private def hidden(x: Float) -> Float {
+  var term = x;
+  var sum = x;
+  var n = 1.0;
+  while (term > 1e-17 * sum) {
+    term *= 2.0 * x * x / (2.0 * n + 1.0);
+    sum += term;
+    n += 1.0;
+  }
+  return 1.0 - 2.0 / sqrt(pi) * exp(-x * x) * sum;
+}
+
+// The energy, forces and dE/dstrain (over the volume it is the stress) of a crystal whose bonds are
+// `around`: of its charges, and with the shells of `ions` too.
+def coulomb(c: Crystal, around: List<List<Bond>>) -> Measured {
+  let n = c.size();
+  let q = charges(c);
+  var sum = Measured(0.0, [], [0.0; 9]);
+  for i in 0 .. 3 * n {
+    append(sum.forces, 0.0);
+  }
+  for i in 0 .. n {
+    sum.energy -= COULOMB * SPLIT / sqrt(pi) * q[i] * q[i];
+    for b in around[i] {
+      let x = SPLIT * b.r;
+      let e = 0.5 * COULOMB * q[i] * q[b.to] * hidden(x) / b.r;
+      let slope = 0.0 - e / b.r - COULOMB * q[i] * q[b.to] * SPLIT / sqrt(pi) * exp(-x * x) / b.r;
+      sum.energy += e;
+      push_bond(b, i, [slope * b.u[0], slope * b.u[1], slope * b.u[2]], inout sum);
+    }
+  }
+  // The waves k = 2 pi (a a* + b b* + c c*), one of each k and -k.
+  let back = inverse(c.cell);
+  let volume = c.volume();
+  var most: Array<Int, 3> = [0; 3];
+  for r in 0 .. 3 {
+    most[r] = int(FAR / (2.0 * pi) * norm(slice(c.cell, 3 * r, 3 * r + 3)));
+  }
+  for a in 0 .. most[0] + 1 {
+    for b in 0 - most[1] .. most[1] + 1 {
+      for d in 0 - most[2] .. most[2] + 1 {
+        if (a == 0 && (b < 0 || b == 0 && d <= 0)) {
+          continue;
+        }
+        var k: Array<Float, 3> = [0.0; 3];
+        for e in 0 .. 3 {
+          k[e] = 2.0 * pi * (float(a) * back[3 * e] + float(b) * back[3 * e + 1] + float(d) * back[3 * e + 2]);
+        }
+        let k2 = k[0] * k[0] + k[1] * k[1] + k[2] * k[2];
+        if (k2 > FAR * FAR) {
+          continue;
+        }
+        var cosines: List<Float> = [];
+        var sines: List<Float> = [];
+        var re = 0.0;
+        var im = 0.0;
+        for i in 0 .. n {
+          let phase = k[0] * c.pos[3 * i] + k[1] * c.pos[3 * i + 1] + k[2] * c.pos[3 * i + 2];
+          append(cosines, q[i] * cos(phase));
+          append(sines, q[i] * sin(phase));
+          re += cosines[i];
+          im += sines[i];
+        }
+        let weight = 4.0 * pi * COULOMB / volume * exp(-k2 / (4.0 * SPLIT * SPLIT)) / k2;
+        let e = weight * (re * re + im * im);
+        sum.energy += e;
+        for i in 0 .. n {
+          let f = 2.0 * weight * (sines[i] * re - cosines[i] * im);
+          for x in 0 .. 3 {
+            sum.forces[3 * i + x] += f * k[x];
+          }
+        }
+        for x in 0 .. 3 {
+          for y in 0 .. 3 {
+            sum.stress[3 * x + y] += 2.0 * e * k[x] * k[y] * (1.0 / k2 + 0.25 / (SPLIT * SPLIT));
+          }
+          sum.stress[4 * x] -= e;
+        }
+      }
+    }
+  }
+  return sum;
+}
+
+def ions(c: Crystal, around: List<List<Bond>>) -> Measured {
+  var sum = coulomb(c, around);
+  for i in 0 .. c.size() {
+    for b in around[i] {
+      let e = 0.5 * SHELL * exp((RADII[c.kinds[i]] + RADII[c.kinds[b.to]] - b.r) / SOFT);
+      let slope = 0.0 - e / SOFT;
+      sum.energy += e;
+      push_bond(b, i, [slope * b.u[0], slope * b.u[1], slope * b.u[2]], inout sum);
+    }
+  }
+  return sum;
+}

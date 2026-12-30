@@ -6,11 +6,10 @@
 import "crystal.conforma";
 import "potential.conforma";
 
+// The longest step, angstrom, and how many steps the curvature is told from.
 const STRIDE = 0.2;
-// angstrom
 const MEMORY = 24;
 
-// steps the curvature is told from
 private struct Step {
   s: Vec,
   y: Vec,

@@ -5,31 +5,33 @@
 // products, summed so that nothing depends on how the crystal is turned, are its descriptor q (the
 // smooth overlap of atomic positions). The energy of the atom is a weighted sum of (q . q_s)^4 over
 // reference surroundings q_s, and a sum over pairs of a function of their distance; the weights are
-// linear, and fitted to energies, forces and stresses at once (a Gaussian approximation potential).
+// linear, and fitted to energies, forces and stresses at once (a Gaussian approximation potential). They
+// correct the energy of the crystal as ions, which is not fitted.
 import "std:list" as list;
 import "crystal.conforma";
+import "neighbours.conforma";
+import "ions.conforma";
 
-const REACH = 5.5;
-// angstrom: farther atoms are not neighbours
-const SPECIES = 4;
-// H, O, Cl and the metal
+// The radial functions of a species, the degrees of the moments (0 to 4), and the monomials of those.
 const RADIAL = 5;
 const DEGREES = 5;
-// of the moments, 0 .. 4
 const MOMENTS = 35;
-// the monomials of those degrees
+
+// SPECIES * RADIAL.
 const CHANNELS = 20;
-// SPECIES * RADIAL
-const SIZE = 1050;
-// of q: CHANNELS * (CHANNELS + 1) / 2 * DEGREES
-const PAIRS = 10;
-// of species
-const STEPS = 12;
-// functions of the distance for each pair
-const PAIR_TERMS = 120;
-// PAIRS * STEPS
+
+// The functions of the distance for each pair, the last of them its shell, and for all PAIRS.
+const STEPS = 13;
+const PAIR_TERMS = 130;
+
+// How far the learned part may go from the ions before any data: the variance, in eV^2, of an atom's
+// energy, of a pair term, and of a pair's shell at the closest distance seen.
+const ATOM_PRIOR = 0.02;
+const PAIR_PRIOR = 1.0;
+const SHELL_PRIOR = 100.0;
+
+// The wall that keeps atoms from closer than any seen, eV/angstrom^2.
 const STIFF = 60.0;
-// eV/angstrom^2: the wall that keeps atoms from closer than any seen
 const CENTRES: List<Float> = [1.0, 1.7, 2.5, 3.4, 4.4];
 const WIDTHS: List<Float> = [0.35, 0.45, 0.55, 0.65, 0.75];
 const SCALES: List<Float> = [1.0, 0.7, 0.4, 0.25, 0.16];
@@ -41,13 +43,6 @@ struct Monomials {
   below: Array<Int, 105>,
   degree: Array<Int, 35>,
   ways: Array<Float, 35>,
-}
-
-struct Bond {
-  to: Int,
-  species: Int,
-  r: Float,
-  u: Array<Float, 3>,
 }
 
 // An atom's surroundings: its bonds, moments, and unit descriptor with the length it had.
@@ -66,21 +61,6 @@ struct Potential {
   turned: List<List<Vec>>,
   weights: List<Vec>,
   pair: List<Float>,
-}
-
-def species_of(kind: Int) -> Int {
-  return match (kind) {
-    0 => 0,
-    1 => 1,
-    3 => 2,
-    _ => 3,
-  };
-}
-
-def pair_of(a: Int, b: Int) -> Int {
-  let lo = min(a, b);
-  let hi = max(a, b);
-  return hi * (hi + 1) / 2 + lo;
 }
 
 def monomials() -> Monomials {
@@ -138,64 +118,22 @@ private def radial(r: Float) -> Array<Float, 10> {
   return out;
 }
 
-// The same for the functions of a pair's distance.
-private def steps(r: Float) -> Array<Float, 24> {
-  var out: Array<Float, 24> = [0.0; 24];
+// The same for the functions of a pair's distance: bumps, and a shell that is 1 at `nearest`.
+private def steps(r: Float, nearest: Float) -> Array<Float, 26> {
+  var out: Array<Float, 26> = [0.0; 26];
   let x = 1.0 - r * r / (REACH * REACH);
   let fade = x * x * x;
   let slope = -6.0 * r / (REACH * REACH) * x * x;
-  for n in 0 .. STEPS {
+  for n in 0 .. STEPS - 1 {
     let t = (r - 0.9 - 0.38 * float(n)) / 0.38;
     let g = exp(-0.5 * t * t);
     out[n] = g * fade;
     out[STEPS + n] = g * (slope - fade * t / 0.38);
   }
+  let g = exp((nearest - r) / SOFT);
+  out[STEPS - 1] = g * fade;
+  out[2 * STEPS - 1] = g * (slope - fade / SOFT);
   return out;
-}
-
-// The bonds of each atom, to every image of every atom within reach.
-def bonds(c: Crystal, reach: Float) -> List<List<Bond>> {
-  var images: Array<Int, 3> = [0; 3];
-  for r in 0 .. 3 {
-    images[r] = int(ceil(reach / plane_gap(c.cell, r))) + 1;
-  }
-  let inside = wrapped(c);
-  var out: List<List<Bond>> = [];
-  for i in 0 .. c.size() {
-    append(out, []);
-  }
-  for a in 0 - images[0] .. images[0] + 1 {
-    for b in 0 - images[1] .. images[1] + 1 {
-      for d in 0 - images[2] .. images[2] + 1 {
-        var move: Array<Float, 3> = [0.0; 3];
-        for k in 0 .. 3 {
-          move[k] = float(a) * c.cell[k] + float(b) * c.cell[3 + k] + float(d) * c.cell[6 + k];
-        }
-        for i in 0 .. c.size() {
-          for j in 0 .. c.size() {
-            let x = inside[3 * j] + move[0] - inside[3 * i];
-            let y = inside[3 * j + 1] + move[1] - inside[3 * i + 1];
-            let z = inside[3 * j + 2] + move[2] - inside[3 * i + 2];
-            let r2 = x * x + y * y + z * z;
-            if (r2 < reach * reach && r2 > 0.000001) {
-              let r = sqrt(r2);
-              append(out[i], Bond(j, species_of(c.kinds[j]), r, [x / r, y / r, z / r]));
-            }
-          }
-        }
-      }
-    }
-  }
-  return out;
-}
-
-// The positions, each moved by whole lattice vectors into the cell.
-def wrapped(c: Crystal) -> List<Float> {
-  var f = transformed(c.pos, inverse(c.cell));
-  for i in 0 .. len(f) {
-    f[i] = f[i] - floor(f[i]);
-  }
-  return transformed(f, c.cell);
 }
 
 // Products of moments to Legendre polynomials of the angle between neighbours: the degrees of a
@@ -251,11 +189,10 @@ private def if_same(c: Int, d: Int) -> Float {
   return 1.4142135623730951;
 }
 
-def sites(m: Monomials, c: Crystal) -> List<Site> {
-  let all = bonds(c, REACH);
+def sites(m: Monomials, c: Crystal, around: List<List<Bond>>) -> List<Site> {
   var out: List<Site> = [];
   for i in 0 .. c.size() {
-    append(out, site(m, species_of(c.kinds[i]), all[i]));
+    append(out, site(m, species_of(c.kinds[i]), around[i]));
   }
   return out;
 }
@@ -265,8 +202,8 @@ def sites(m: Monomials, c: Crystal) -> List<Site> {
 private def pull(m: Monomials, s: Site, at: Int, slope: Vec, inout into: Measured) {
   let along = dot(slope, s.q);
   let g = (slope - s.q * along) / max(s.length, 1e-12);
+  // dE/dM.
   var by: List<Float> = [];
-  // dE/dM
   for i in 0 .. CHANNELS * MOMENTS {
     append(by, 0.0);
   }
@@ -306,17 +243,6 @@ private def pull(m: Monomials, s: Site, at: Int, slope: Vec, inout into: Measure
   }
 }
 
-// `d` is dE by the vector of the bond from atom `at`.
-private def push_bond(b: Bond, at: Int, d: Array<Float, 3>, inout into: Measured) {
-  for a in 0 .. 3 {
-    into.forces[3 * at + a] += d[a];
-    into.forces[3 * b.to + a] -= d[a];
-    for e in 0 .. 3 {
-      into.stress[3 * a + e] += d[a] * b.r * b.u[e];
-    }
-  }
-}
-
 private def zeros(n: Int) -> List<Float> {
   var out: List<Float> = [];
   for i in 0 .. n {
@@ -327,8 +253,10 @@ private def zeros(n: Int) -> List<Float> {
 
 // The energy, forces and stress the potential gives a crystal.
 def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
-  let all = sites(m, c);
-  var sum = Measured(p.shift, zeros(3 * c.size()), [0.0; 9]);
+  let around = bonds(c, REACH);
+  let all = sites(m, c, around);
+  var sum = ions(c, around);
+  sum.energy += p.shift;
   for i in 0 .. len(all) {
     let s = all[i];
     if (len(p.weights[s.species]) > 0) {
@@ -343,7 +271,7 @@ def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
     }
     for b in s.bonds {
       let pair = pair_of(s.species, b.species);
-      let f = steps(b.r);
+      let f = steps(b.r, p.nearest[pair]);
       var e = 0.0;
       var slope = 0.0;
       for n in 0 .. STEPS {
@@ -368,15 +296,20 @@ def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
 
 // --- fitting ---------------------------------------------------------------------------------
 // How far a fit may miss a frame of the lowest energy: the energy of an atom, a force, the stress. A frame
-// DOUBT higher for each atom may be missed by twice as much, and so on: what matters is the order of the
+// DOUBT (eV) higher for each atom may be missed by twice as much, and so on: what matters is the order of the
 // low ones, and a crystal far up is there to say that it is far up.
 const DOUBT = 0.05;
 
-// eV
 struct Trust {
   energy: Float,
   force: Float,
   stress: Float,
+}
+
+// A frame to learn from, and how far it may be missed.
+struct Lesson {
+  frame: Frame,
+  trust: Trust,
 }
 
 def Trust.times(t: Trust, by: Float) -> Trust {
@@ -385,10 +318,11 @@ def Trust.times(t: Trust, by: Float) -> Trust {
 
 // What each weight adds to the numbers of one frame, every number over how far it may be missed: a row
 // for each weight, and in it the energy, the forces and the six stresses. The wanted numbers likewise.
-private def rows_of(m: Monomials, references: List<List<Vec>>, t: Trust, shift: Float, f: Frame) -> List<Vec> {
+private def rows_of(m: Monomials, references: List<List<Vec>>, nearest: Array<Float, 10>, t: Trust, shift: Float, f: Frame) -> List<Vec> {
   let c = f.crystal;
   let n = c.size();
-  let all = sites(m, c);
+  let around = bonds(c, REACH);
+  let all = sites(m, c, around);
   let volume = c.volume();
   var out: List<Vec> = [];
   for species in 0 .. SPECIES {
@@ -411,7 +345,7 @@ private def rows_of(m: Monomials, references: List<List<Vec>>, t: Trust, shift: 
   for i in 0 .. n {
     for b in all[i].bonds {
       let pair = pair_of(all[i].species, b.species);
-      let g = steps(b.r);
+      let g = steps(b.r, nearest[pair]);
       for k in 0 .. STEPS {
         let s = 0.5 * g[STEPS + k];
         pairs[pair * STEPS + k].energy += 0.5 * g[k];
@@ -422,10 +356,13 @@ private def rows_of(m: Monomials, references: List<List<Vec>>, t: Trust, shift: 
   for p in pairs {
     append(out, scaled(p, t, volume));
   }
+  // The ions have their share already.
+  let base = ions(c, around);
   var wanted = f.measured;
-  wanted.energy -= shift;
+  wanted.energy -= shift + base.energy;
+  wanted.forces -= base.forces;
   for k in 0 .. 9 {
-    wanted.stress[k] *= volume;
+    wanted.stress[k] = wanted.stress[k] * volume - base.stress[k];
   }
   append(out, scaled(wanted, t, volume));
   return out;
@@ -511,14 +448,15 @@ def solve(a: List<Vec>, b: Vec) -> Vec {
   return y;
 }
 
-// The potential that fits `frames`, with `most` reference surroundings for each species.
-def fit(frames: List<Frame>, t: Trust, most: Int) -> Potential {
+// The potential that fits `lessons`, with `most` reference surroundings for each species.
+def fit(lessons: List<Lesson>, most: Int) -> Potential {
   let m = monomials();
+  let frames = list.collect(lessons, fn(l: Lesson) => l.frame);
   var shift = 0.0;
   for f in frames {
-    shift += f.measured.energy / float(len(frames));
+    shift += (f.measured.energy - ions(f.crystal, bonds(f.crystal, REACH)).energy) / float(len(frames));
   }
-  let seen = list.par_collect(frames, fn(f: Frame) => sites(m, f.crystal));
+  let seen = list.par_collect(frames, fn(f: Frame) => sites(m, f.crystal, bonds(f.crystal, REACH)));
   var nearest: Array<Float, 10> = [REACH; 10];
   var by_species: List<List<Vec>> = [[], [], [], []];
   for f in seen {
@@ -530,12 +468,13 @@ def fit(frames: List<Frame>, t: Trust, most: Int) -> Potential {
       }
     }
   }
+  let close = nearest;
   let references = list.par_collect(by_species, fn(all: List<Vec>) => spread(all, most));
   var lowest = frames[0].each();
   for f in frames {
     lowest = min(lowest, f.each());
   }
-  let parts = list.par_collect(frames, fn(f: Frame) => rows_of(m, references, t.times(1.0 + (f.each() - lowest) / DOUBT), shift, f));
+  let parts = list.par_collect(lessons, fn(l: Lesson) => rows_of(m, references, close, l.trust.times(1.0 + (l.frame.each() - lowest) / DOUBT), shift, l.frame));
   let count = len(parts[0]) - 1;
   let design = list.par_collect(list.range(0, count + 1), fn(k: Int) -> Vec {
     var row: Vec = [];
@@ -557,14 +496,18 @@ def fit(frames: List<Frame>, t: Trust, most: Int) -> Potential {
     let same = dots(refs, refs);
     for i in 0 .. len(refs) {
       for j in 0 .. len(refs) {
-        a[at + i][at + j] += same[i][j] * same[i][j] * same[i][j] * same[i][j];
+        a[at + i][at + j] += same[i][j] * same[i][j] * same[i][j] * same[i][j] / ATOM_PRIOR;
       }
-      a[at + i][at + i] += 1e-7;
+      a[at + i][at + i] += 1e-6;
     }
     at += len(refs);
   }
   for k in at .. count {
-    a[k][k] += 0.1;
+    if ((k - at) % STEPS == STEPS - 1) {
+      a[k][k] += 1.0 / SHELL_PRIOR;
+    } else {
+      a[k][k] += 1.0 / PAIR_PRIOR;
+    }
   }
   let x = solve(a, slice(normal[count], 0, count));
   var weights: List<Vec> = [];

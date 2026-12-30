@@ -7,11 +7,13 @@ import "relax.conforma";
 import "chance.conforma";
 import "symmetry.conforma";
 
+// A relaxed crystal's largest force, eV/angstrom, and the steps it may take to get there.
 const CALM = 0.01;
-// eV/angstrom: a relaxed crystal's largest force
 const LONGEST = 600;
 
-// steps of a relaxation
+// eV for an atom: a crystal that falls by less from where DFT saw it is still the one DFT saw.
+const TOLD = 0.002;
+
 // One crystal of a search, or None when the chance made none that holds together.
 private def settled_one(p: Potential, m: Monomials, made: Option<Crystal>) -> Option<Frame> {
   let c = try made;
@@ -118,19 +120,33 @@ private def set_at(inout c: Crystal, i: Int, x: Vec) {
   }
 }
 
-// The frames by their energy for an atom, lowest first, each crystal once: two with the same energy
-// within 0.2 meV and the same volume within 0.3 % are taken for one.
+// Two frames with the same energy for an atom within 0.2 meV and the same volume within 0.3 % are taken for
+// one crystal.
+private def alike(f: Frame, g: Frame) -> Bool {
+  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.003;
+}
+
+// Those of `found` that DFT has nothing new to say about left out: the crystals of `known` that the
+// potential leaves about where DFT saw them. One it moves by more than TOLD is worth another look.
+def unseen(p: Potential, found: List<Frame>, known: List<Frame>) -> List<Frame> {
+  let m = monomials();
+  let ends = list.par_collect(known, fn(f: Frame) -> Option<Frame> {
+    let end = try settled_one(p, m, Some(f.crystal));
+    if (p.of(m, f.crystal).energy / float(f.crystal.size()) - end.each() > TOLD) {
+      return None;
+    }
+    return Some(end);
+  });
+  let seen = those_there(ends);
+  return list.keep(found, fn(f: Frame) => !list.any(seen, fn(g: Frame) => alike(f, g)));
+}
+
+// The frames by their energy for an atom, lowest first, each crystal once.
 def best(frames: List<Frame>, most: Int) -> List<Frame> {
   let order = list.sorted_by(frames, fn(a: Frame, b: Frame) => a.each() < b.each());
   var out: List<Frame> = [];
   for f in order {
-    var known = false;
-    for g in out {
-      if (abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.003) {
-        known = true;
-      }
-    }
-    if (!known) {
+    if (!list.any(out, fn(g: Frame) => alike(f, g))) {
       append(out, f);
       if (len(out) == most) {
         break;

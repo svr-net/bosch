@@ -27,11 +27,11 @@ def near(name: String, a: Float, b: Float, most: Float) {
 }
 
 def main() {
-  var frames: List<Frame> = [];
+  var lessons: List<Lesson> = [];
   for seed in 0 .. 6 {
-    append(frames, made_up(seed));
+    append(lessons, Lesson(made_up(seed), Trust(0.01, 0.1, 0.01)));
   }
-  let p = fit(frames, Trust(0.01, 0.1, 0.01), 12);
+  let p = fit(lessons, 12);
   let m = monomials();
   let c = made_up(9).crystal;
   let here = p.of(m, c);
