@@ -201,17 +201,25 @@ def Frame.each(f: Frame) -> Float {
   return f.measured.energy / float(f.crystal.size());
 }
 
+// The text of a frame. One that nothing was measured of (it has no forces) says only where its atoms are.
 def Frame.xyz(f: Frame) -> String {
   let c = f.crystal;
   let m = f.measured;
-  var out = str(c.size()) + "\nLattice=\"" + joined(c.cell, 9) + "\" Properties=species:S:1:pos:R:3:forces:R:3 energy=" + fixed(m.energy, 8) + " stress=\"" + joined(m.stress, 9) + "\" tag=" + c.tag + " pbc=\"T T T\"\n";
+  let known = len(m.forces) > 0;
+  var out = str(c.size()) + "\nLattice=\"" + joined(c.cell, 9) + "\" Properties=species:S:1:pos:R:3";
+  if (known) {
+    out += ":forces:R:3 energy=" + fixed(m.energy, 8) + " stress=\"" + joined(m.stress, 9) + "\"";
+  }
+  out += " tag=" + c.tag + " pbc=\"T T T\"\n";
   for i in 0 .. c.size() {
     out += txt.pad_right(ELEMENTS[c.kinds[i]], 3, " ");
     for k in 0 .. 3 {
       out += txt.pad_left(fixed(c.pos[3 * i + k], 8), 16, " ");
     }
-    for k in 0 .. 3 {
-      out += txt.pad_left(fixed(m.forces[3 * i + k], 8), 16, " ");
+    if (known) {
+      for k in 0 .. 3 {
+        out += txt.pad_left(fixed(m.forces[3 * i + k], 8), 16, " ");
+      }
     }
     out += "\n";
   }

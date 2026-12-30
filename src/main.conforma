@@ -12,7 +12,7 @@ system {
   threads: 4,
 }
 
-const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL d3|no CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES...                               fits a potential to frames\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed";
+const USAGE = "usage: bosch COMMAND ..., where COMMAND is one of\n" + "  pw-input FRAMES INDEX FUNCTIONAL D3 CUTOFF SPACING TASK STEPS   an input of pw.x\n" + "  pw-read FRAMES INDEX OUTPUT                                        the steps of its run, as frames\n" + "  learn POTENTIAL REFERENCES FRAMES...                               fits a potential to frames\n" + "  score POTENTIAL FRAMES...                                          how far it is from frames\n" + "  grow POTENTIAL FRAMES COUNT SEED KEEP                              crystals by chance with the atoms of the first frame\n" + "  shake POTENTIAL FRAMES COUNT SEED KEEP                             the frames shaken and relaxed again\n" + "  settle POTENTIAL FRAMES KEEP                                       the frames relaxed";
 
 def load(path: String) -> Result<List<Frame>, String> with io {
   let data = try files.read_file(path);
@@ -83,14 +83,14 @@ def score(p: Potential, frames: List<Frame>) -> String {
 }
 
 def main(args: List<String>) -> Result<Unit, String> with io {
-  let wanted = ["pw-input": 9, "pw-read": 4, "learn": 4, "score": 3, "grow": 6, "shake": 6, "settle": 4];
-  if (len(args) == 0 || len(args) < unwrap_or(get(wanted, args[0]), 1000)) {
+  let least = ["pw-input": 9, "pw-read": 4, "learn": 4, "score": 3, "grow": 6, "shake": 6, "settle": 4, "distort": 4, "thin": 3, "lowest": 3, "table": 2];
+  if (len(args) == 0 || len(args) < unwrap_or(get(least, args[0]), 1000)) {
     return Err(USAGE);
   }
   match (args[0]) {
     "pw-input" => {
       let frames = try load(args[1]);
-      let s = Settings(args[3], args[4] == "d3", try decimal(args[5]), try decimal(args[6]), args[7], try whole(args[8]));
+      let s = Settings(args[3], try whole(args[4]), try decimal(args[5]), try decimal(args[6]), args[7], try whole(args[8]));
       try write(stdout(), pw_input(frames[try whole(args[2])].crystal, s));
     }
     "pw-read" => {
@@ -116,6 +116,31 @@ def main(args: List<String>) -> Result<Unit, String> with io {
       let p = try load_potential(args[1]);
       let from = crystals(try load(args[2]));
       try show(best(by_shaking(p, from, try whole(args[3]), try whole(args[4])), try whole(args[5])));
+    }
+    "thin" => {
+      let frames = try load(args[1]);
+      let count = min(try whole(args[2]), len(frames));
+      for i in 0 .. count {
+        try write(stdout(), frames[i * (len(frames) - 1) / max(1, count - 1)].xyz());
+      }
+    }
+    "lowest" => {
+      let last = len(args) - 1;
+      try show(best(try load_all(slice(args, 1, last)), try whole(args[last])));
+    }
+    "table" => {
+      let frames = try load_all(slice(args, 1, len(args)));
+      for f in best(frames, len(frames)) {
+        print(fixed(f.each(), 5), "eV/atom", fixed(f.crystal.volume() / float(f.crystal.size()), 2), "angstrom^3/atom", f.crystal.formula(), f.crystal.tag);
+      }
+    }
+    "distort" => {
+      let from = crystals(try load(args[1]));
+      let seed = try whole(args[3]);
+      for i in 0 .. try whole(args[2]) {
+        let c = shaken(from[(seed + i) % len(from)], seed + i);
+        try write(stdout(), Frame(c, Measured(0.0, [], [0.0; 9])).xyz());
+      }
     }
     "settle" => {
       try show(best(relaxed(try load_potential(args[1]), crystals(try load(args[2]))), try whole(args[3])));

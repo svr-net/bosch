@@ -367,11 +367,20 @@ def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
 }
 
 // --- fitting ---------------------------------------------------------------------------------
-// How far a fit may miss: the energy of an atom, a force, the stress.
+// How far a fit may miss a frame of the lowest energy: the energy of an atom, a force, the stress. A frame
+// DOUBT higher for each atom may be missed by twice as much, and so on: what matters is the order of the
+// low ones, and a crystal far up is there to say that it is far up.
+const DOUBT = 0.05;
+
+// eV
 struct Trust {
   energy: Float,
   force: Float,
   stress: Float,
+}
+
+def Trust.times(t: Trust, by: Float) -> Trust {
+  return Trust(t.energy * by, t.force * by, t.stress * by);
 }
 
 // What each weight adds to the numbers of one frame, every number over how far it may be missed: a row
@@ -522,7 +531,11 @@ def fit(frames: List<Frame>, t: Trust, most: Int) -> Potential {
     }
   }
   let references = list.par_collect(by_species, fn(all: List<Vec>) => spread(all, most));
-  let parts = list.par_collect(frames, fn(f: Frame) => rows_of(m, references, t, shift, f));
+  var lowest = frames[0].each();
+  for f in frames {
+    lowest = min(lowest, f.each());
+  }
+  let parts = list.par_collect(frames, fn(f: Frame) => rows_of(m, references, t.times(1.0 + (f.each() - lowest) / DOUBT), shift, f));
   let count = len(parts[0]) - 1;
   let design = list.par_collect(list.range(0, count + 1), fn(k: Int) -> Vec {
     var row: Vec = [];

@@ -14,6 +14,8 @@ def main() -> Result<Unit, String> {
   assert(f.measured.energy == -12.5 && f.measured.forces[2] == 0.3 && f.measured.stress[8] == 0.3, "what was measured");
   let again = try parse_xyz(f.xyz());
   assert(again[0] == f, "written and read again");
+  let bare = try parse_xyz(Frame(f.crystal, Measured(0.0, [], [0.0; 9])).xyz());
+  assert(bare[0].crystal == f.crystal && bare[0].measured.energy == 0.0, "a crystal nothing was measured of");
   assert(is_err(parse_xyz("2\nLattice=\"1 2 3\"\nH 0 0 0\n")), "a frame cut short");
   let one = product(f.crystal.cell, inverse(f.crystal.cell));
   for k in 0 .. 9 {

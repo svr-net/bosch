@@ -11,7 +11,7 @@ const PSEUDO = ["h_pbe_v1.4", "o_pbe_v1.2", "na_pbe_v1.5", "cl_pbe_v1.4", "ca_pb
 
 struct Settings {
   functional: String,
-  d3: Bool,
+  d3: Int,
   cutoff: Float,
   spacing: Float,
   task: String,
@@ -42,10 +42,10 @@ def pw_input(c: Crystal, s: Settings) -> String {
     }
   }
   var out = "&control\n calculation='" + s.task + "', pseudo_dir='/pseudo', outdir='./tmp', disk_io='none',\n" + " tprnfor=.true., tstress=.true., nstep=" + str(s.steps) + ", etot_conv_thr=2d-5, forc_conv_thr=4d-4\n/\n" + "&system\n ibrav=0, nat=" + str(c.size()) + ", ntyp=" + str(len(present)) + ", ecutwfc=" + fixed(s.cutoff, 1) + ", ecutrho=" + fixed(5.0 * s.cutoff, 1) + ", occupations='fixed',\n input_dft='" + s.functional + "'";
-  if (s.d3) {
-    out += ", vdw_corr='dft-d3', dftd3_version=4";
+  if (s.d3 > 0) {
+    out += ", vdw_corr='dft-d3', dftd3_version=" + str(s.d3);
   }
-  out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.5, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.3\n/\nATOMIC_SPECIES\n";
+  out += "\n/\n&electrons\n conv_thr=1d-8, mixing_beta=0.7, electron_maxstep=80\n/\n" + "&ions\n/\n&cell\n press_conv_thr=0.3\n/\nATOMIC_SPECIES\n";
   for k in present {
     out += ELEMENTS[k] + " 1.0 " + PSEUDO[k] + ".uspp.F.UPF\n";
   }
@@ -58,10 +58,15 @@ def pw_input(c: Crystal, s: Settings) -> String {
     out += ELEMENTS[c.kinds[i]] + row(slice(c.pos, 3 * i, 3 * i + 3));
   }
   out += "K_POINTS automatic\n";
+  // An even mesh is moved by half a step, off the centre: for an insulator it is then worth about twice
+  // as many points along each axis.
+  var shifts = "";
   for r in 0 .. 3 {
-    out += str(divisions(c, r, s.spacing)) + " ";
+    let n = divisions(c, r, s.spacing);
+    out += str(n) + " ";
+    shifts += " " + str(1 - n % 2);
   }
-  return out + "0 0 0\n";
+  return out + shifts + "\n";
 }
 
 // The numbers of a line, whatever stands between them.
