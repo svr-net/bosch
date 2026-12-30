@@ -51,5 +51,26 @@ def main() {
     }
   }
   assert(made > 8, "most seeds make a crystal");
+  // With as many hydrogens as oxygens there are mixtures of waters, hydroxides and oxides.
+  let zinc = Crystal("zinc", [8, 0, 0, 0, 6, 0, 0, 0, 8], [5, 5, 5, 5, 5, 5, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0], []);
+  var mixtures: Map<Int, Int> = [:];
+  for seed in 0 .. 24 {
+    match (random_crystal(seed, zinc, nearest)) {
+      Some(c) => {
+        assert(c.formula() == zinc.formula(), c.formula());
+        var kinds: Array<Int, 3> = [0; 3];
+        for i in 0 .. c.size() {
+          if (c.kinds[i] == 1) {
+            kinds[len(bonds(c, 1.2)[i])] += 1;
+          }
+        }
+        assert(kinds[0] == kinds[2], "a water for every oxide");
+        mixtures[kinds[2]] = 1;
+      }
+      None => {
+      }
+    }
+  }
+  assert(len(mixtures) > 2, "several mixtures, not " + str(len(mixtures)));
   print("groups close, and crystals have their symmetry");
 }

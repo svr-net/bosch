@@ -1,5 +1,5 @@
 // The energy of charges in rock salt is known to many digits (Madelung's constant), whatever the cell
-// it is written in.
+// it is written in. And a hydrogen that leaves its oxygen for another is pulled back.
 import "../src/crystal.conforma";
 import "../src/neighbours.conforma";
 import "../src/ions.conforma";
@@ -24,5 +24,13 @@ def main() {
       assert(abs(f) < 1e-3, "every ion is where nothing pulls");
     }
   }
+  // An oxygen at 0 and one 2.5 angstrom away, a hydrogen between them.
+  let shared = fn(x: Float) -> Float {
+    let c = Crystal("shared", [15, 0, 0, 0, 15, 0, 0, 0, 15], [1, 1, 0], [0, 0, 0, 2.5, 0, 0, x, 0, 0]);
+    let around = bonds(c, REACH);
+    return ions(c, around, 0.0).energy - 0.5 * SHELL * 2.0 * (exp((1.6 - x) / SOFT) + exp((x - 0.9) / SOFT) + exp(0.2 / SOFT));
+  };
+  assert(abs(shared(1.0)) < 1e-6, "nothing holds a hydrogen in its place: " + str(shared(1.0)));
+  assert(shared(1.25) > 2.0, "it does not go over: " + str(shared(1.25)));
   print("the charges of rock salt have Madelung's energy");
 }

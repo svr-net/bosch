@@ -35,7 +35,7 @@ def main() {
   let m = monomials();
   let c = made_up(9).crystal;
   let here = p.of(m, c);
-  let h = 1e-4;
+  let h = 3e-5;
   for k in 0 .. 30 {
     var plus = c;
     var minus = c;

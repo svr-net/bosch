@@ -259,7 +259,7 @@ private def add(inout c: Crystal, points: List<Vec>, kind: Int) {
 const TRIES = 60;
 
 // Atoms of one kind until there are `count`, in whole orbits. Every oxygen takes its hydrogens at once,
-// `arms` of them: two make a water, one a hydroxide.
+// `arms` of them: two make a water, one a hydroxide, none an oxide.
 private def place(inout chance: Chance, g: Group, inout c: Crystal, kind: Int, count: Int, arms: Int, nearest: Array<Float, 10>) -> Bool {
   let back = inverse(g.cell);
   let species = species_of(kind);
@@ -382,8 +382,15 @@ def random_crystal(seed: Int, like: Crystal, nearest: Array<Float, 10>) -> Optio
             whole_ = place(inout chance, g, inout c, kind, count[kind], 0, nearest);
           }
         }
-        if (whole_) {
-          whole_ = place(inout chance, g, inout c, 1, count[1], count[0] / count[1], nearest);
+        // Waters, hydroxides and oxides, as many of each as the hydrogens allow.
+        let fewest = max(0, count[0] - count[1]);
+        let more = chance.below(count[0] / 2 - fewest + 1);
+        let waters = fewest + more;
+        let oxygens: Array<Int, 3> = [count[1] - count[0] + waters, count[0] - 2 * waters, waters];
+        for arms in 0 .. 3 {
+          if (whole_) {
+            whole_ = place(inout chance, g, inout c, 1, oxygens[arms], arms, nearest);
+          }
         }
         if (whole_) {
           return Some(c);
