@@ -39,5 +39,15 @@ page above.
 
 ## What it found
 
-`crystals/` holds every crystal the search made that Quantum ESPRESSO has spoken of, with its energy, forces and stress,
-in the format of the challenge. They are as the learned potential left them; the best are still to be relaxed in DFT.
+`crystals/best.xyz` holds the best crystals after the last word, relaxed in DFT, in the format of the challenge; the other
+files of `crystals/` hold every crystal the search made that Quantum ESPRESSO has spoken of, as the learned potential
+left it. Each comes with its energy, forces and stress.
+
+Below the best crystal of the challenge, in meV/atom, both relaxed in DFT the same way:
+
+| | Found here | Best of the leaderboard |
+|---|---|---|
+| NaCl·H2O | 20.1 | 16.5 |
+
+The leaderboard is on the scale of the challenge, whose DFT settings are not published, so the two columns compare only
+roughly. Calcium and zinc are still being searched.
