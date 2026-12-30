@@ -51,4 +51,7 @@ FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b07
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgfortran5 libopenblas0-serial libfftw3-double3 libxc9 \
  && rm -rf /var/lib/apt/lists/*
+# The GBRV pseudopotentials (Garrity, Bennett, Rabe and Vanderbilt), PBE, version 1.5.
+ADD --checksum=sha256:4ebfeaa4c9d916c1ac2da6e89ec888fdffce096714f1956db01fea5ec9c9e4f0 https://www.physics.rutgers.edu/gbrv/all_pbe_UPF_v1.5.tar.gz /tmp/gbrv.tar.gz
+RUN mkdir /pseudo && tar -xzf /tmp/gbrv.tar.gz -C /pseudo && rm /tmp/gbrv.tar.gz
 COPY --from=dft-build /build/bin/pw.x /usr/local/bin/pw.x
