@@ -6,7 +6,7 @@
 // smooth overlap of atomic positions). The energy of the atom is a weighted sum of (q . q_s)^4 over
 // reference surroundings q_s, and a sum over pairs of a function of their distance; the weights are
 // linear, and fitted to energies, forces and stresses at once (a Gaussian approximation potential). They
-// correct the energy of the crystal as ions, which is not fitted.
+// correct the energy of the crystal as ions, of which only the strength of the charges is fitted.
 import "std:list" as list;
 import "crystal.conforma";
 import "neighbours.conforma";
@@ -24,11 +24,16 @@ const CHANNELS = 20;
 const STEPS = 13;
 const PAIR_TERMS = 130;
 
+// The axes the reference descriptors of a species are told along.
+const AXES = 64;
+
 // How far the learned part may go from the ions before any data: the variance, in eV^2, of an atom's
-// energy, of a pair term, and of a pair's shell at the closest distance seen.
-const ATOM_PRIOR = 0.02;
+// energy, of a pair term, and of a pair's shell at the closest distance seen; and the variance of the
+// strength of the charges, which is 1 before any data.
+const ATOM_PRIOR = 0.05;
 const PAIR_PRIOR = 1.0;
 const SHELL_PRIOR = 100.0;
+const CHARGES_PRIOR = 1.0;
 
 // The wall that keeps atoms from closer than any seen, eV/angstrom^2.
 const STIFF = 60.0;
@@ -54,11 +59,21 @@ struct Site {
   length: Float,
 }
 
+// What the surroundings of a species are compared with: reference descriptors, each told by its places
+// along a few axes, unit descriptors at right angles to each other. That is far shorter than telling
+// them whole, and a descriptor is laid along the axes once. `_turned` is a matrix turned on its side.
+struct Likeness {
+  axes: List<Vec>,
+  axes_turned: List<Vec>,
+  places: List<Vec>,
+  places_turned: List<Vec>,
+}
+
 struct Potential {
   shift: Float,
+  charges: Float,
   nearest: Array<Float, 10>,
-  references: List<List<Vec>>,
-  turned: List<List<Vec>>,
+  likeness: List<Likeness>,
   weights: List<Vec>,
   pair: List<Float>,
 }
@@ -255,19 +270,19 @@ private def zeros(n: Int) -> List<Float> {
 def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
   let around = bonds(c, REACH);
   let all = sites(m, c, around);
-  var sum = ions(c, around);
+  var sum = ions(c, around, p.charges);
   sum.energy += p.shift;
   for i in 0 .. len(all) {
     let s = all[i];
     if (len(p.weights[s.species]) > 0) {
-      let near = matvec(p.references[s.species], s.q);
+      let near = matvec(p.likeness[s.species].places, matvec(p.likeness[s.species].axes, s.q));
       var slopes: Vec = [];
       for k in 0 .. len(near) {
         let steep = p.weights[s.species][k] * near[k] * near[k] * near[k];
         sum.energy += steep * near[k];
         append(slopes, 4.0 * steep);
       }
-      pull(m, s, i, matvec(p.turned[s.species], slopes), inout sum);
+      pull(m, s, i, matvec(p.likeness[s.species].axes_turned, matvec(p.likeness[s.species].places_turned, slopes)), inout sum);
     }
     for b in s.bonds {
       let pair = pair_of(s.species, b.species);
@@ -297,8 +312,13 @@ def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
 // --- fitting ---------------------------------------------------------------------------------
 // How far a fit may miss a frame of the lowest energy: the energy of an atom, a force, the stress. A frame
 // DOUBT (eV) higher for each atom may be missed by twice as much, and so on: what matters is the order of the
-// low ones, and a crystal far up is there to say that it is far up.
+// low ones, and a crystal far up is there to say that it is far up. A
+// force and a stress may each be missed by LARGE of its own size more.
 const DOUBT = 0.05;
+const LARGE = 0.2;
+
+// Where the six numbers of a stress stand in its 3 x 3.
+const UPPER: List<Int> = [0, 4, 8, 1, 2, 5];
 
 struct Trust {
   energy: Float,
@@ -318,12 +338,13 @@ def Trust.times(t: Trust, by: Float) -> Trust {
 
 // What each weight adds to the numbers of one frame, every number over how far it may be missed: a row
 // for each weight, and in it the energy, the forces and the six stresses. The wanted numbers likewise.
-private def rows_of(m: Monomials, references: List<List<Vec>>, nearest: Array<Float, 10>, t: Trust, shift: Float, f: Frame) -> List<Vec> {
+private def rows_of(m: Monomials, references: List<List<Vec>>, nearest: Array<Float, 10>, t: Trust, shift: Float, ionic: Float, f: Frame) -> List<Vec> {
   let c = f.crystal;
   let n = c.size();
   let around = bonds(c, REACH);
   let all = sites(m, c, around);
   let volume = c.volume();
+  let by = counts(f, t);
   var out: List<Vec> = [];
   for species in 0 .. SPECIES {
     for r in references[species] {
@@ -335,7 +356,7 @@ private def rows_of(m: Monomials, references: List<List<Vec>>, nearest: Array<Fl
           pull(m, all[i], i, r * (4.0 * near * near * near), inout sum);
         }
       }
-      append(out, scaled(sum, t, volume));
+      append(out, row_of(sum, volume, by));
     }
   }
   var pairs: List<Measured> = [];
@@ -354,28 +375,48 @@ private def rows_of(m: Monomials, references: List<List<Vec>>, nearest: Array<Fl
     }
   }
   for p in pairs {
-    append(out, scaled(p, t, volume));
+    append(out, row_of(p, volume, by));
   }
-  // The ions have their share already.
-  let base = ions(c, around);
+  // The charges, away from the mean of `ionic`, and what the ions leave to explain.
+  var charged = coulomb(c, around);
+  charged.energy -= ionic;
+  append(out, row_of(charged, volume, by));
+  let base = ions(c, around, 1.0);
   var wanted = f.measured;
   wanted.energy -= shift + base.energy;
   wanted.forces -= base.forces;
   for k in 0 .. 9 {
     wanted.stress[k] = wanted.stress[k] * volume - base.stress[k];
   }
-  append(out, scaled(wanted, t, volume));
+  append(out, row_of(wanted, volume, by));
   return out;
 }
 
-private def scaled(m: Measured, t: Trust, volume: Float) -> Vec {
-  var out: Vec = [m.energy / (t.energy * float(len(m.forces) / 3))];
-  for x in m.forces {
-    append(out, x / t.force);
+// The numbers of a frame in one row, each times how much it counts: the energy, the forces, and the upper
+// half of the stress.
+private def row_of(m: Measured, volume: Float, by: Vec) -> Vec {
+  var out: Vec = [m.energy * by[0]];
+  for i in 0 .. len(m.forces) {
+    append(out, m.forces[i] * by[1 + i]);
   }
-  let upper: List<Int> = [0, 4, 8, 1, 2, 5];
-  for k in upper {
-    append(out, m.stress[k] / volume / t.stress);
+  for k in 0 .. 6 {
+    append(out, m.stress[UPPER[k]] / volume * by[len(out)]);
+  }
+  return out;
+}
+
+// How much each of those numbers counts: one over how far it may be missed.
+private def counts(f: Frame, t: Trust) -> Vec {
+  let n = f.crystal.size();
+  var out: Vec = [1.0 / (t.energy * float(n))];
+  for i in 0 .. n {
+    let size = norm(slice(f.measured.forces, 3 * i, 3 * i + 3));
+    for k in 0 .. 3 {
+      append(out, 1.0 / (t.force + LARGE * size));
+    }
+  }
+  for k in UPPER {
+    append(out, 1.0 / (t.stress + LARGE * abs(f.measured.stress[k])));
   }
   return out;
 }
@@ -405,7 +446,7 @@ private def spread(all: List<Vec>, most: Int) -> List<Vec> {
   return out;
 }
 
-private def turned(rows: List<Vec>) -> List<Vec> {
+private def on_side(rows: List<Vec>) -> List<Vec> {
   var out: List<Vec> = [];
   if (len(rows) > 0) {
     for k in 0 .. len(rows[0]) {
@@ -417,6 +458,28 @@ private def turned(rows: List<Vec>) -> List<Vec> {
     }
   }
   return out;
+}
+
+// The first of `references` that differ, up to AXES, are made the axes: `spread` puts those first that the
+// others are least like.
+private def compared(references: List<Vec>) -> Likeness {
+  var axes: List<Vec> = [];
+  for r in references {
+    if (len(axes) == AXES) {
+      break;
+    }
+    var left = r;
+    for pass in 0 .. 2 {
+      for a in axes {
+        left -= a * dot(a, left);
+      }
+    }
+    if (norm(left) > 1e-3) {
+      append(axes, left / norm(left));
+    }
+  }
+  let places = list.collect(references, fn(r: Vec) => matvec(axes, r));
+  return Likeness(axes, on_side(axes), places, on_side(places));
 }
 
 // x with a x = b, for a symmetric matrix with every eigenvalue above zero (Cholesky, row by row).
@@ -453,8 +516,11 @@ def fit(lessons: List<Lesson>, most: Int) -> Potential {
   let m = monomials();
   let frames = list.collect(lessons, fn(l: Lesson) => l.frame);
   var shift = 0.0;
+  var ionic = 0.0;
   for f in frames {
-    shift += (f.measured.energy - ions(f.crystal, bonds(f.crystal, REACH)).energy) / float(len(frames));
+    let around = bonds(f.crystal, REACH);
+    shift += (f.measured.energy - ions(f.crystal, around, 1.0).energy) / float(len(frames));
+    ionic += coulomb(f.crystal, around).energy / float(len(frames));
   }
   let seen = list.par_collect(frames, fn(f: Frame) => sites(m, f.crystal, bonds(f.crystal, REACH)));
   var nearest: Array<Float, 10> = [REACH; 10];
@@ -469,12 +535,13 @@ def fit(lessons: List<Lesson>, most: Int) -> Potential {
     }
   }
   let close = nearest;
-  let references = list.par_collect(by_species, fn(all: List<Vec>) => spread(all, most));
+  let likeness = list.par_collect(by_species, fn(all: List<Vec>) => compared(spread(all, most)));
+  let references = list.collect(likeness, fn(l: Likeness) => list.collect(l.places, fn(x: Vec) => matvec(l.axes_turned, x)));
   var lowest = frames[0].each();
   for f in frames {
     lowest = min(lowest, f.each());
   }
-  let parts = list.par_collect(lessons, fn(l: Lesson) => rows_of(m, references, close, l.trust.times(1.0 + (l.frame.each() - lowest) / DOUBT), shift, l.frame));
+  let parts = list.par_collect(lessons, fn(l: Lesson) => rows_of(m, references, close, l.trust.times(1.0 + (l.frame.each() - lowest) / DOUBT), shift, ionic, l.frame));
   let count = len(parts[0]) - 1;
   let design = list.par_collect(list.range(0, count + 1), fn(k: Int) -> Vec {
     var row: Vec = [];
@@ -502,7 +569,8 @@ def fit(lessons: List<Lesson>, most: Int) -> Potential {
     }
     at += len(refs);
   }
-  for k in at .. count {
+  a[count - 1][count - 1] += 1.0 / CHARGES_PRIOR;
+  for k in at .. count - 1 {
     if ((k - at) % STEPS == STEPS - 1) {
       a[k][k] += 1.0 / SHELL_PRIOR;
     } else {
@@ -516,5 +584,5 @@ def fit(lessons: List<Lesson>, most: Int) -> Potential {
     append(weights, slice(x, at, at + len(refs)));
     at += len(refs);
   }
-  return Potential(shift, nearest, references, list.collect(references, turned), weights, slice(x, at, count));
+  return Potential(shift - x[count - 1] * ionic, 1.0 + x[count - 1], nearest, likeness, weights, slice(x, at, count - 1));
 }

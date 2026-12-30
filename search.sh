@@ -26,6 +26,9 @@ fi
 "$here/dft/judge.sh" "$dir/start.xyz" "$dir/judged/0" scf 1 "$jobs"
 
 round=1
+while [ -f "$dir/round$((round + 1)).xyz" ]; do
+  round=$((round + 1))
+done
 while [ "$round" -le "$rounds" ]; do
   if [ ! -f "$dir/round$round.xyz" ]; then
     seed=$((round * 1000000))

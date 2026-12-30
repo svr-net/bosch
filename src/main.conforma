@@ -144,7 +144,7 @@ def main(args: List<String>) -> Result<Unit, String> with io {
       let judged = try load_all(slice(args, 4, len(args)));
       let started = clock_ns();
       let p = fit(lessons(try load(args[3]), judged), try whole(args[2]));
-      print("fitted to", score(p, judged), "in", clock.elapsed(started));
+      print("fitted to", score(p, judged) + ", charges", fixed(p.charges, 2), "in", clock.elapsed(started));
       try files.write_file(args[1], pack(p));
     }
     "grow" => {

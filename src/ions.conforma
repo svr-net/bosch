@@ -1,7 +1,7 @@
 // A crystal as ions: point charges, by Ewald's sum, in hard shells. This is the backbone of the learned
-// potential, and is not fitted. It is right about what the learned part does not see: far away, that
-// charges attract; close by, that ions do not go through each other. So a crystal unlike any the
-// potential was fitted to still behaves as a crystal.
+// potential. It is right about what the learned part does not see: far away, that charges attract; close
+// by, that ions do not go through each other. So a crystal unlike any the potential was fitted to still
+// behaves as a crystal.
 import "crystal.conforma";
 import "neighbours.conforma";
 
@@ -13,11 +13,11 @@ const COULOMB = 14.399645;
 const SPLIT = 0.73;
 const FAR = 6.3;
 
-// Charges a little below the formal ones, as electrons shared between ions make them. The metal's is
-// what leaves the crystal neutral.
-const CHARGE_H = 0.4;
-const CHARGE_O = -0.8;
-const CHARGE_CL = -0.8;
+// Charges of about half the formal ones, as ions that polarise screen each other. The metal's is what
+// leaves the crystal neutral.
+const CHARGE_H = 0.2;
+const CHARGE_O = -0.4;
+const CHARGE_CL = -0.4;
 
 // The shells push each other away with SHELL * exp((radius + radius - r) / SOFT) (Huggins and Mayer),
 // in eV and angstrom.
@@ -62,8 +62,8 @@ private def hidden(x: Float) -> Float {
   return 1.0 - 2.0 / sqrt(pi) * exp(-x * x) * sum;
 }
 
-// The energy, forces and dE/dstrain (over the volume it is the stress) of a crystal whose bonds are
-// `around`: of its charges, and with the shells of `ions` too.
+// The energy, forces and dE/dstrain (over the volume it is the stress) of the charges of a crystal whose
+// bonds are `around`.
 def coulomb(c: Crystal, around: List<List<Bond>>) -> Measured {
   let n = c.size();
   let q = charges(c);
@@ -134,8 +134,14 @@ def coulomb(c: Crystal, around: List<List<Bond>>) -> Measured {
   return sum;
 }
 
-def ions(c: Crystal, around: List<List<Bond>>) -> Measured {
+// The same of its charges, `strength` times as strong as above, and of its shells.
+def ions(c: Crystal, around: List<List<Bond>>, strength: Float) -> Measured {
   var sum = coulomb(c, around);
+  sum.energy *= strength;
+  sum.forces *= strength;
+  for k in 0 .. 9 {
+    sum.stress[k] *= strength;
+  }
   for i in 0 .. c.size() {
     for b in around[i] {
       let e = 0.5 * SHELL * exp((RADII[c.kinds[i]] + RADII[c.kinds[b.to]] - b.r) / SOFT);
