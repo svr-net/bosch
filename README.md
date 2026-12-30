@@ -48,6 +48,7 @@ Below the best crystal of the challenge, in meV/atom, both relaxed in DFT the sa
 | | Found here | Best of the leaderboard |
 |---|---|---|
 | NaCl·H2O | 20.1 | 16.5 |
+| CaCl2·H2O | 16.8 | 17.4 |
 
 The leaderboard is on the scale of the challenge, whose DFT settings are not published, so the two columns compare only
 roughly. Calcium and zinc are still being searched.
