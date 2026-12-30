@@ -88,6 +88,19 @@ def Crystal.volume(c: Crystal) -> Float {
   return abs(det(c.cell));
 }
 
+def zeros(n: Int) -> List<Float> {
+  var out: List<Float> = [];
+  for i in 0 .. n {
+    append(out, 0.0);
+  }
+  return out;
+}
+
+// The volume for each atom.
+def Crystal.room(c: Crystal) -> Float {
+  return c.volume() / float(c.size());
+}
+
 // The distance between the lattice planes that lattice vector r steps over.
 def plane_gap(cell: Array<Float, 9>, r: Int) -> Float {
   let back = inverse(cell);

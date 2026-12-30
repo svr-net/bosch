@@ -35,7 +35,7 @@ while [ "$round" -le "$rounds" ]; do
     cat "$dir"/judged/*/*.xyz > "$dir/known.xyz"
     "$BOSCH" learn "$dir/potential" "$references" "$frames" "$dir/known.xyz"
     { "$BOSCH" lowest "$dir/known.xyz" 12; "$BOSCH" lowest "$frames" 12; } > "$dir/parents.xyz"
-    "$BOSCH" grow "$dir/potential" "$frames" "$grow" "$seed" "$judged" > "$dir/grown.xyz"
+    "$BOSCH" grow "$dir/potential" "$frames" "$grow" "$seed" $((4 * judged)) > "$dir/grown.xyz"
     "$BOSCH" shake "$dir/potential" "$dir/parents.xyz" "$shake" "$seed" $((4 * judged)) > "$dir/shaken.xyz"
     for way in grown shaken; do
       "$BOSCH" unseen "$dir/potential" "$dir/$way.xyz" "$half" "$dir/known.xyz" "$frames"

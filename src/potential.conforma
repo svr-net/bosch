@@ -139,15 +139,22 @@ private def steps(r: Float, nearest: Float) -> Array<Float, 26> {
   let x = 1.0 - r * r / (REACH * REACH);
   let fade = x * x * x;
   let slope = -6.0 * r / (REACH * REACH) * x * x;
+  // The bumps are as far apart as they are wide, so each is the one before it times a number that falls by
+  // the same factor every time.
+  var t = (r - 0.9) / 0.38;
+  var g = exp(-0.5 * t * t);
+  var next = exp(t - 0.5);
+  let fall = exp(-1.0);
   for n in 0 .. STEPS - 1 {
-    let t = (r - 0.9 - 0.38 * float(n)) / 0.38;
-    let g = exp(-0.5 * t * t);
     out[n] = g * fade;
     out[STEPS + n] = g * (slope - fade * t / 0.38);
+    t -= 1.0;
+    g *= next;
+    next *= fall;
   }
-  let g = exp((nearest - r) / SOFT);
-  out[STEPS - 1] = g * fade;
-  out[2 * STEPS - 1] = g * (slope - fade / SOFT);
+  let shell = exp((nearest - r) / SOFT);
+  out[STEPS - 1] = shell * fade;
+  out[2 * STEPS - 1] = shell * (slope - fade / SOFT);
   return out;
 }
 
@@ -258,34 +265,37 @@ private def pull(m: Monomials, s: Site, at: Int, slope: Vec, inout into: Measure
   }
 }
 
-private def zeros(n: Int) -> List<Float> {
-  var out: List<Float> = [];
-  for i in 0 .. n {
-    append(out, 0.0);
-  }
-  return out;
-}
-
 // The energy, forces and stress the potential gives a crystal.
 def Potential.of(p: Potential, m: Monomials, c: Crystal) -> Measured {
   let around = bonds(c, REACH);
   let all = sites(m, c, around);
   var sum = ions(c, around, p.charges);
   sum.energy += p.shift;
-  for i in 0 .. len(all) {
-    let s = all[i];
-    if (len(p.weights[s.species]) > 0) {
-      let near = matvec(p.likeness[s.species].places, matvec(p.likeness[s.species].axes, s.q));
-      var slopes: Vec = [];
-      for k in 0 .. len(near) {
-        let steep = p.weights[s.species][k] * near[k] * near[k] * near[k];
-        sum.energy += steep * near[k];
-        append(slopes, 4.0 * steep);
-      }
-      pull(m, s, i, matvec(p.likeness[s.species].axes_turned, matvec(p.likeness[s.species].places_turned, slopes)), inout sum);
+  // The atoms of a species together: `dots` compares many with many in far less time than one by one.
+  for species in 0 .. SPECIES {
+    let those = list.keep(list.range(0, len(all)), fn(i: Int) => all[i].species == species);
+    if (len(those) == 0 || len(p.weights[species]) == 0) {
+      continue;
     }
-    for b in s.bonds {
-      let pair = pair_of(s.species, b.species);
+    let near = dots(dots(list.collect(those, fn(i: Int) => all[i].q), p.likeness[species].axes), p.likeness[species].places);
+    var slopes: List<Vec> = [];
+    for row in near {
+      var slope: Vec = [];
+      for k in 0 .. len(row) {
+        let steep = p.weights[species][k] * row[k] * row[k] * row[k];
+        sum.energy += steep * row[k];
+        append(slope, 4.0 * steep);
+      }
+      append(slopes, slope);
+    }
+    let back = dots(dots(slopes, p.likeness[species].places_turned), p.likeness[species].axes_turned);
+    for k in 0 .. len(those) {
+      pull(m, all[those[k]], those[k], back[k], inout sum);
+    }
+  }
+  for i in 0 .. len(all) {
+    for b in all[i].bonds {
+      let pair = pair_of(all[i].species, b.species);
       let f = steps(b.r, p.nearest[pair]);
       var e = 0.0;
       var slope = 0.0;

@@ -18,6 +18,10 @@ const SWOLLEN = 1.3;
 // eV for an atom: a crystal that falls by less from where DFT saw it is still the one DFT saw.
 const TOLD = 0.002;
 
+// A crystal this many times as roomy as the known ones are on average is one the potential made up, far from
+// anything it learned from; DFT seldom settles on its electrons.
+const LOOSE = 1.2;
+
 // How many hydrogens each atom holds.
 private def hydrogens(c: Crystal) -> List<Int> {
   return list.collect(bonds(c, 1.2), fn(around: List<Bond>) => len(list.keep(around, fn(b: Bond) => b.species == 0)));
@@ -140,11 +144,12 @@ private def set_at(inout c: Crystal, i: Int, x: Vec) {
 // Two frames with the same energy for an atom within 0.2 meV and the same volume within 1 % are taken for
 // one crystal.
 private def alike(f: Frame, g: Frame) -> Bool {
-  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.volume() / g.crystal.volume() - 1.0) < 0.01;
+  return abs(f.each() - g.each()) < 0.0002 && abs(f.crystal.room() / g.crystal.room() - 1.0) < 0.01;
 }
 
-// Those of `found` that DFT has nothing new to say about left out: the crystals of `known` that the
-// potential leaves about where DFT saw them. One it moves by more than TOLD is worth another look.
+// Those of `found` worth asking DFT about. Left out are the crystals of `known`, where the potential leaves
+// them about where DFT saw them (one it moves by more than TOLD is worth another look), and what is LOOSE
+// beside them.
 def unseen(p: Potential, found: List<Frame>, known: List<Frame>) -> List<Frame> {
   let m = monomials();
   let ends = list.par_collect(known, fn(f: Frame) -> Option<Frame> {
@@ -155,7 +160,8 @@ def unseen(p: Potential, found: List<Frame>, known: List<Frame>) -> List<Frame> 
     return Some(end);
   });
   let seen = those_there(ends);
-  return list.keep(found, fn(f: Frame) => !list.any(seen, fn(g: Frame) => alike(f, g)));
+  let room = list.fold(known, 0.0, fn(sum: Float, f: Frame) => sum + f.crystal.room()) / float(len(known));
+  return list.keep(found, fn(f: Frame) => f.crystal.room() < LOOSE * room && !list.any(seen, fn(g: Frame) => alike(f, g)));
 }
 
 // The frames by their energy for an atom, lowest first, each crystal once.

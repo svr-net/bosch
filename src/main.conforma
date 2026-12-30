@@ -171,7 +171,7 @@ def main(args: List<String>) -> Result<Unit, String> with io {
     "table" => {
       let frames = try load_all(slice(args, 1, len(args)));
       for f in best(frames, len(frames)) {
-        print(fixed(f.each(), 5), "eV/atom", fixed(f.crystal.volume() / float(f.crystal.size()), 2), "angstrom^3/atom", f.crystal.formula(), f.crystal.tag);
+        print(fixed(f.each(), 5), "eV/atom", fixed(f.crystal.room(), 2), "angstrom^3/atom", f.crystal.formula(), f.crystal.tag);
       }
     }
     "ends" => {
