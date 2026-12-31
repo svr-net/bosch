@@ -39,9 +39,10 @@ page above.
 
 ## What it found
 
-`crystals/best.xyz` holds the best crystals after the last word, relaxed in DFT, in the format of the challenge; the other
-files of `crystals/` hold every crystal the search made that Quantum ESPRESSO has spoken of, as the learned potential
-left it. Each comes with its energy, forces and stress.
+`crystals/best.xyz` holds the 14 crystals that were given the last word, relaxed in DFT, in the format of the challenge;
+the other files of `crystals/` hold every crystal the search made that Quantum ESPRESSO has spoken of, as the learned
+potential left it. Each comes with its energy, forces and stress. The best of each composition began as a crystal by
+chance, not as one of the challenge.
 
 Below the best crystal of the challenge, in meV/atom, both relaxed in DFT the same way:
 
@@ -49,6 +50,38 @@ Below the best crystal of the challenge, in meV/atom, both relaxed in DFT the sa
 |---|---|---|
 | NaCl·H2O | 20.1 | 16.5 |
 | CaCl2·H2O | 16.8 | 17.4 |
+| Zn3(OH)4Cl2 | 48.1 | 49.1 |
 
 The leaderboard is on the scale of the challenge, whose DFT settings are not published, so the two columns compare only
-roughly. Calcium and zinc are still being searched.
+roughly: calcium and zinc end about level with it. The search took 8 rounds for sodium, 10 for calcium and 16 for zinc.
+
+## Doing it again
+
+It takes Docker, and the file of the challenge as `data/cms_challenge_input_structures.extxyz` (git leaves `data/` out).
+First the solver, its tests, the judge, and one file for each composition:
+
+```sh
+docker build --target app -o out .
+docker build --target test -o out/tests .
+docker build --target dft -t bosch-dft .
+awk '/^[0-9]+$/ { file = "data/" ($1 == 20 ? "na" : $1 == 24 ? "ca" : "zn") ".xyz" } { print > file }' data/cms_challenge_input_structures.extxyz
+```
+
+Then the search for one composition, here sodium: 8 rounds of 300 crystals by chance and 200 shaken, 10 of each round
+judged. A round takes about half an hour on four cores. The last rounds of calcium and zinc made more, up to 900 and 600.
+
+```sh
+export BOSCH=$PWD/out/bosch JOBS=4
+LIMIT=1800 ./search.sh data/search/na data/na.xyz 8 300 200 10
+```
+
+And the last word on the five best that differ:
+
+```sh
+cat data/search/na/judged/[1-9]*/*.xyz > data/found.xyz
+$BOSCH lowest data/found.xyz 5 > data/best.xyz
+./verify.sh data/verify/na data/na.xyz data/best.xyz
+```
+
+It prints how far each lies below the best of the challenge. The seeds are fixed, but a round learns from the ones before
+it, and the last digits of Quantum ESPRESSO depend on the processor: another run finds other crystals.
