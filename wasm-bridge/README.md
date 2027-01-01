@@ -1,22 +1,37 @@
-# WASM bridge
+# WASM and Python bridge
 
-A C# Native AOT library compiled to WebAssembly, with one generic wrapper that calls any of its exports by name. It uses
-[NativeAOT-LLVM](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM), which is experimental: its version is
-pinned in `src/MyLib.csproj`, and the Emscripten version in the `Dockerfile` has to match it.
+A C# library compiled ahead of time, with one generic wrapper for each of two languages that calls any of its exports by
+name: JavaScript, through WebAssembly, and Python, through a native library.
 
 ```bash
 docker build --output out .
 ```
 
-This builds, runs `test/test.mjs`, and puts `MyLib.js`, `MyLib.wasm` and `bridge.js` in `out/` only if the test passes.
+This builds both, runs `test/test.mjs` and `test/test.py`, and only if they pass gives `out/js` (`MyLib.js`, `MyLib.wasm`,
+`bridge.js`) and `out/python` (`MyLib.so`, `bridge.py`).
 
 ```js
 import create from './MyLib.js';
 import { bridge } from './bridge.js';
 
 const lib = bridge(await create());
+const prices = new Float64Array([10, 12, 11, 15, 14]), average = new Float64Array(5);
 lib.moving_average(prices, average, 3);
 ```
+
+```python
+import numpy as np
+from bridge import Bridge
+
+lib = Bridge("./MyLib.so")
+prices, average = np.array([10.0, 12, 11, 15, 14]), np.zeros(5)
+lib.moving_average(prices, average, 3)
+```
+
+WebAssembly uses [NativeAOT-LLVM](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM), which is
+experimental: its version is pinned in `src/MyLib.csproj`, and the Emscripten version in the `Dockerfile` has to match it.
+`MyLib.wasm` runs anywhere, but a native library only on the system it was built for. Docker gives the one for Linux; on
+Windows or macOS, run `dotnet publish src/MyLib.csproj --use-current-runtime` there.
 
 ## Examples
 
@@ -36,20 +51,20 @@ Then open <http://localhost:8080>. The code is in `examples/examples.js`, and th
 4. **A worker:** the same for 2,000 atoms, without freezing the page (`examples/worker.js`).
 5. **Memory kept in WASM:** a simulation that copies nothing between frames.
 
+`test/test.py` calls the same functions from Python.
+
 ## Your own functions
 
-Replace the samples in `src/Exports.cs`, and the tests and examples that call them; `Bridge.cs` and `bridge.js` stay as
-they are. The wrapper knows no signatures, only this convention:
+Replace the samples in `src/Exports.cs`, and the tests and examples that call them. The class keeps its name, and
+`Bridge.cs`, `bridge.js` and `bridge.py` stay as they are. They follow one convention:
 
-| JavaScript | C# |
-|---|---|
-| number | `int`, `float`, `double` |
-| string | `byte* p, int length`, UTF-8 |
-| typed array | `T* p, int length` in elements, copied back after the call |
-| returned string | `long` from `Bridge.Text` |
-| thrown `Error` | `catch (Exception e) { return Bridge.Fail<T>(e); }` |
+| JavaScript | Python | C# |
+|---|---|---|
+| number | `int`, `float` | `int`, `float`, `double` |
+| string | `str`, `bytes` | `byte* p, int length`, UTF-8 |
+| typed array | `array.array`, NumPy array | `T* p, int length` in elements |
+| returned string | returned `str` | `long` from `Bridge.Text` |
+| thrown `Error` | raised `BridgeError` | `catch (Exception e) { return Bridge.Fail<T>(e); }` |
 
-A `long` result always means text, so return a large whole number as `double`. An exception must not leave an export.
-
-The same project builds a native library with `dotnet publish src/MyLib.csproj -r linux-x64`. `Bridge.Text` and error
-messages need 32-bit addresses, so there only exports that return numbers and do not fail can be used.
+C# can write to an array: JavaScript copies it there and back, and Python shares it. A `long` result always means text,
+so return a large whole number as `double`. An exception must not leave an export.

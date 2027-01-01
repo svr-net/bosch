@@ -2,9 +2,9 @@ const utf8 = new TextEncoder(), text = new TextDecoder();
 
 /** Wraps any module built with Bridge.cs: lib.name(...args) calls the C# export "name". */
 export function bridge(module) {
-  const take = packed => {                       // owned (length << 32 | address) -> string
-    const at = Number(packed & 0xffffffffn), length = Number(packed >> 32n);
-    const value = text.decode(module.HEAPU8.subarray(at, at + length));
+  const take = address => {                      // owned text, an int length and its bytes -> string
+    const at = Number(address), length = new DataView(module.HEAPU8.buffer).getInt32(at, true);
+    const value = text.decode(module.HEAPU8.subarray(at + 4, at + 4 + length));
     module._bridge_free(at);
     return value;
   };
