@@ -19,5 +19,9 @@ COPY test test
 COPY --from=build /app/dist/MyLib.js /app/dist/MyLib.wasm dist/
 RUN node test/test.mjs
 
+FROM nginx:alpine AS examples
+COPY --from=test /app/dist /app/js /usr/share/nginx/html/
+COPY examples /usr/share/nginx/html/
+
 FROM scratch
 COPY --from=test /app/dist /app/js /

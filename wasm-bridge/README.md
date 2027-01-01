@@ -15,12 +15,31 @@ import create from './MyLib.js';
 import { bridge } from './bridge.js';
 
 const lib = bridge(await create());
-lib.greet('Zoë'); // "Hello, Zoë!"
+lib.moving_average(prices, average, 3);
 ```
 
-## Adding a function
+## Examples
 
-Write the export in C# (see `src/Exports.cs`); nothing else changes. The wrapper knows no signatures, only this convention:
+```bash
+docker build --target examples -t wasm-bridge-examples .
+```
+
+```bash
+docker run --rm -p 8080:80 wasm-bridge-examples
+```
+
+Then open <http://localhost:8080>. The code is in `examples/examples.js`, and the C# it calls in `src/Exports.cs`:
+
+1. **Arrays:** a moving average, written into an array the page passes in.
+2. **Objects:** an invoice, sent and returned as JSON, and a C# exception caught as an `Error`.
+3. **A crystal:** how many neighbours an atom has at each distance.
+4. **A worker:** the same for 2,000 atoms, without freezing the page (`examples/worker.js`).
+5. **Memory kept in WASM:** a simulation that copies nothing between frames.
+
+## Your own functions
+
+Replace the samples in `src/Exports.cs`, and the tests and examples that call them; `Bridge.cs` and `bridge.js` stay as
+they are. The wrapper knows no signatures, only this convention:
 
 | JavaScript | C# |
 |---|---|
