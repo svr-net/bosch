@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WASM bridge examples</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .25rem; }
+  output { display: block; font-family: ui-monospace, monospace; white-space: pre-wrap; }
+  canvas { width: 100%; height: 8rem; }
+</style>
+<h1>C# in the page</h1>
+<h2>1. Arrays: a moving average</h2><output id="average"></output>
+<h2>2. Objects: an invoice, by JSON</h2><output id="invoice"></output><output id="refused"></output>
+<h2>3. A crystal: distances in rock salt</h2><output id="crystal"></output>
+<h2>4. A worker: 2,000 atoms without freezing the page</h2><output id="worker">counting…</output>
+<h2>5. Memory kept in WASM: heat spreading along a rod</h2><canvas id="heat" width="700" height="130"></canvas>
+<script type="module" src="examples.js"></script>
+</html>
