@@ -1,0 +1,294 @@
+// How a brain and its synapses work together, in five experiments. Each prints what was measured, and stops the
+// program if what it is there to show does not hold.
+import "std:list";
+import "std:text";
+import "neuron.synaptic";
+
+// A push from outside that makes any rested neuron fire.
+const SPARK = 30.0;
+
+def main() with actor_io {
+  one_signal();
+  adding_up();
+  learning();
+  var brain = memory();
+  mood(inout brain);
+}
+
+def column(text: String, width: Int) -> String {
+  return pad_left(text, width, " ");
+}
+
+// ---- 1. One signal, from one neuron to the next ----
+// What is measured at the next neuron in each step after a pulse.
+def after_a_pulse(kind: Kind) -> List<Reading> with actor_io {
+  var b = Brain.new("signal " + str(kind));
+  let from = b.grow("from");
+  let to = b.grow("to");
+  connect(from, to, kind, 1.0);
+  from ! Push(SPARK);
+  var readings: List<Reading> = [];
+  for _ in 0 .. round(200.0 / TICK) {
+    let now = b.now();
+    let _ = b.tick();
+    readings.append(await to ? Measure(from.key, now));
+  }
+  return readings;
+}
+
+struct Effect {
+  begins: Float,
+  most: Float,
+}
+
+def effect(readings: List<Reading>) -> Effect {
+  let moved = collect(readings, fn(r) => r.volts - REST);
+  let begins = unwrap(find_index(moved, fn(v) => abs(v) > 0.001));
+  var most = 0.0;
+  for v in moved {
+    if (abs(v) > abs(most)) {
+      most = v;
+    }
+  }
+  return Effect(float(begins) * TICK, most);
+}
+
+def one_signal() with actor_io {
+  let excitatory = after_a_pulse(Excitatory);
+  print("1. ONE SIGNAL: a neuron fires at 0 ms, and a synapse carries it to the next one\n");
+  print("       ms   calcium   transmitter ready   receptors open   next neuron");
+  for ms in [0.0, 0.8, 1.0, 2.0, 5.0, 10.0, 30.0, 199.0] {
+    let r = excitatory[round(ms / TICK)];
+    print(column(fixed(ms, 1), 9) + column(fixed(r.synapse.calcium, 2), 10) + column(fixed(100.0 * r.synapse.ready, 0) + " %", 20) + column(fixed(r.glutamate, 4), 17) + column(fixed(r.volts, 1) + " mV", 14));
+  }
+  let excites = effect(excitatory);
+  let calms = effect(after_a_pulse(Inhibitory));
+  let joined = effect(after_a_pulse(Electrical));
+  print("\n   excitatory: from", fixed(excites.begins, 1), "ms on, at most", fixed(excites.most, 1), "mV towards firing");
+  print("   inhibitory: from", fixed(calms.begins, 1), "ms on, at most", fixed(-calms.most, 1), "mV away from it");
+  print("   electrical: from", fixed(joined.begins, 1), "ms on, at most", fixed(joined.most, 1), "mV towards firing");
+  assert(excites.most > 0.0 && calms.most < 0.0, "one kind excites, the other calms");
+  assert(joined.begins == 0.0 && abs(excites.begins - 1.0) < 0.01, "only a chemical synapse has a gap, crossed in 1 ms");
+}
+
+// ---- 2. Many signals, added up to one decision ----
+// Whether a neuron fires when others fire `apart` ms one after another, the inhibitory ones first.
+def fires(excitatory: Int, inhibitory: Int, apart: Float) -> Bool with actor_io {
+  var b = Brain.new("sum " + str([excitatory, inhibitory]) + str(apart));
+  let to = b.grow("to");
+  for i in 0 .. inhibitory + excitatory {
+    let from = b.grow(str(i));
+    connect(from, to, match (i < inhibitory) {
+      true => Inhibitory,
+      false => Excitatory,
+    }, 0.5);
+  }
+  var fired = false;
+  for i in 1 .. len(b.neurons) {
+    b.neurons[i] ! Push(SPARK);
+    let pulses = b.run(apart);
+    fired = fired || pulses[0] > 0;
+  }
+  let pulses = b.run(20.0);
+  return fired || pulses[0] > 0;
+}
+
+def adding_up() with actor_io {
+  var enough = 1;
+  while (!fires(enough, 0, 0.0)) {
+    enough += 1;
+  }
+  print("\n2. ADDING UP: a neuron fires only when enough comes in together\n");
+  print("   it takes", enough, "pulses at once to make it fire");
+  let apart = fires(enough, 0, 5.0);
+  print("   the same", enough, "one after another, 5 ms apart: fires", apart);
+  let calmed = fires(enough, 5, 0.0);
+  print("   the same", enough, "at once, with 5 inhibitory ones: fires", calmed);
+  assert(enough > 1 && !apart && !calmed, "a neuron adds up what comes in");
+}
+
+// ---- 3. Learning: the synapse changes with what the two neurons do ----
+// The strength of a synapse that began at 0.5, after five rounds in which the next neuron fires at 10 ms and the
+// pulse comes at `pulse_at`.
+def practised(pulse_at: Float, dopamine: Float) -> Float with actor_io {
+  var b = Brain.new("learning " + str([pulse_at, dopamine]));
+  let from = b.grow("from");
+  let to = b.grow("to");
+  connect(from, to, Excitatory, 0.5);
+  b.bathe(dopamine, 1.0);
+  for _ in 0 .. 5 {
+    for step in 0 .. round(200.0 / TICK) {
+      if (step == round(pulse_at / TICK)) {
+        from ! Push(SPARK);
+      }
+      if (step == round(10.0 / TICK)) {
+        to ! Push(SPARK);
+      }
+      let _ = b.tick();
+    }
+  }
+  let reading = await to ? Measure(from.key, b.now());
+  return reading.synapse.strength;
+}
+
+def learning() with actor_io {
+  let helped = practised(5.0, 1.0);
+  let late = practised(15.0, 1.0);
+  let unused = practised(NEVER, 1.0);
+  print("\n3. LEARNING: a synapse of strength 0.50, after the next neuron has fired five times\n");
+  print("   its pulse came 5 ms before:", fixed(helped, 2));
+  print("   its pulse came 5 ms after: ", fixed(late, 2));
+  print("   it had no pulse:           ", fixed(unused, 2));
+  assert(helped > 0.5 && unused < 0.5 && late < unused, "what helps gets stronger, the rest weaker");
+}
+
+// ---- 4. Memory: pictures kept in the strengths of many synapses, and in no neuron ----
+// The sheet is the neurons that see a picture, in 8 rows of 8, each connected to all the others. The calming ones are
+// inhibitory, and each is connected with all of the sheet both ways.
+const SHEET = 64;
+const CALMING = 8;
+// How long each picture is shown.
+const SEEN = 1500.0;
+
+// The neurons of the sheet that see something of the picture.
+def seen_by(picture: List<String>) -> List<Int> {
+  let dots = join(picture, "");
+  return keep(range(0, SHEET), fn(i) => slice(dots, i, i + 1) == "#");
+}
+
+def pictures() -> List<List<Int>> {
+  let heart = seen_by(["........", ".##..##.", ".######.", ".######.", "..####..", "...##...", "........", "........"]);
+  let corner = seen_by(["##......", "##......", "##......", "##......", "##......", "##......", "##......", "########"]);
+  let seven = seen_by(["########", "......##", "......##", "......##", "......##", "......##", "......##", "......##"]);
+  return [heart, corner, seven];
+}
+
+// Pictures beside one another, each given by the neurons that are active.
+def draw(pictures: List<List<Int>>) {
+  for row in 0 .. 8 {
+    var line = "";
+    for picture in pictures {
+      for i in 8 * row .. 8 * row + 8 {
+        line += match (contains(picture, i)) {
+          true => " #",
+          false => " .",
+        };
+      }
+      line += "     ";
+    }
+    print("  " + trim_end(line));
+  }
+}
+
+def newborn() -> Brain with actor_io {
+  var b = Brain.new("memory");
+  for i in 0 .. SHEET + CALMING {
+    let _ = b.grow(str(i));
+  }
+  for i in 0 .. SHEET {
+    for j in 0 .. SHEET {
+      if (i != j) {
+        connect(b.neurons[i], b.neurons[j], Excitatory, 0.1);
+      }
+    }
+    for j in SHEET .. SHEET + CALMING {
+      connect(b.neurons[i], b.neurons[j], Excitatory, 0.5);
+      connect(b.neurons[j], b.neurons[i], Inhibitory, 1.0);
+    }
+  }
+  return b;
+}
+
+// Shows a picture: each neuron that sees something of it fires about 40 times a second, at moments of its own.
+def show(inout b: Brain, picture: List<Int>) with actor_io {
+  var chance = 7 + b.steps;
+  for _ in 0 .. round(SEEN / TICK) {
+    for i in picture {
+      chance = chance * 48271 % 2147483647;
+      if (float(chance) / 2147483647.0 < 0.04 * TICK) {
+        b.neurons[i] ! Push(SPARK);
+      }
+    }
+    let _ = b.tick();
+  }
+  let _ = b.run(300.0);
+}
+
+// Makes some neurons fire once; how often each neuron of the sheet fires in the 30 ms from then on.
+def remind(inout b: Brain, cue: List<Int>) -> List<Int> with actor_io {
+  for i in cue {
+    b.neurons[i] ! Push(SPARK);
+  }
+  let pulses = b.run(30.0);
+  let _ = b.run(270.0);
+  return slice(pulses, 0, SHEET);
+}
+
+def active(pulses: List<Int>) -> List<Int> {
+  return keep(range(0, len(pulses)), fn(i) => pulses[i] > 0);
+}
+
+def half(picture: List<Int>) -> List<Int> {
+  return slice(picture, 0, len(picture) / 2);
+}
+
+def memory() -> Brain with actor_io {
+  let all = pictures();
+  var b = newborn();
+  // Without dopamine nothing is learnt, so a test leaves the synapses as they are.
+  b.bathe(0.0, 1.0);
+  var before: List<List<Int>> = [];
+  for picture in all {
+    let pulses = remind(inout b, half(picture));
+    before.append(active(pulses));
+  }
+  b.bathe(1.0, 1.0);
+  for picture in all {
+    show(inout b, picture);
+  }
+  b.bathe(0.0, 1.0);
+  print("\n4. MEMORY: half of a picture is shown, and the synapses bring back the rest\n");
+  print("   what is shown       before learning     after seeing each for", fixed(SEEN / 1000.0, 1), "s");
+  for p in 0 .. len(all) {
+    let cue = half(all[p]);
+    let pulses = remind(inout b, cue);
+    let after = active(pulses);
+    let right = count(after, fn(i) => contains(all[p], i));
+    draw([cue, before[p], after]);
+    print("   after:", right, "of its", len(all[p]), "neurons, and", len(after) - right, "others\n");
+    assert(before[p] == cue, "before learning nothing is brought back");
+    assert(right >= 20 && len(after) == right, "after learning the picture is brought back");
+  }
+  let picture = all[0];
+  var least = SHEET;
+  for i in picture {
+    b.neurons[i] ! Silence(true);
+    let pulses = remind(inout b, half(picture));
+    least = min(least, len(active(pulses)));
+    b.neurons[i] ! Silence(false);
+  }
+  print("   with any one of its neurons silenced, the first picture still brings back", least, "of the other", len(picture) - 1);
+  assert(least >= len(picture) - 3, "no single neuron holds the memory");
+  return b;
+}
+
+// ---- 5. Mood: a chemical that reaches all neurons changes what all their synapses do ----
+def mood(inout b: Brain) with actor_io {
+  print("\n5. MOOD: the same neurons in other mixtures of chemicals\n");
+  var learnt: List<Float> = [];
+  for dopamine in [0.0, 0.5, 2.0] {
+    let strength = practised(5.0, dopamine);
+    learnt.append(strength);
+    print("   dopamine", fixed(dopamine, 1) + ": five pulses that help take a synapse from 0.50 to", fixed(strength, 2));
+  }
+  var pulses: List<Int> = [];
+  for serotonin in [0.3, 1.0, 3.0] {
+    b.bathe(0.0, serotonin);
+    let each_neuron = remind(inout b, half(pictures()[0]));
+    let total = fold(each_neuron, 0, fn(sum: Int, n) => sum + n);
+    pulses.append(total);
+    print("   serotonin", fixed(serotonin, 1) + ": half of the first picture sets off", total, "pulses");
+  }
+  assert(learnt[0] == 0.5 && learnt[0] < learnt[1] && learnt[1] < learnt[2], "dopamine sets how fast synapses learn");
+  assert(pulses[0] > pulses[1] && pulses[1] > pulses[2], "serotonin calms the whole sheet");
+}

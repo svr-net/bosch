@@ -1,0 +1,173 @@
+// A neuron is an actor: what it is stays its own, and all it hears of the others is their pulses.
+// A brain is its neurons and the time they share. Voltages are in millivolts, times in milliseconds.
+import "std:list";
+import "synapse.synaptic";
+
+const TICK = 0.2;
+// From a pulse to its effect on the next neuron.
+const CROSSING = 1.0;
+// A neuron at rest, where it fires, and where that leaves it. It cannot fire again at once.
+const REST = -70.0;
+const THRESHOLD = -55.0;
+const RESET = -75.0;
+const SILENT = 2.0;
+// How long a push lasts.
+const LEAK = 20.0;
+// The voltage each transmitter draws a neuron to, and how long it is in the gap before it is taken back.
+const GLUTAMATE_PULLS = 0.0;
+const GLUTAMATE_STAYS = 2.0;
+const GABA_PULLS = -80.0;
+const GABA_STAYS = 8.0;
+// What all the transmitter of a synapse of strength 1 opens, and what comes through an electrical one.
+const RECEPTORS = 0.055;
+const JOLT = 2.0;
+
+// Transmitter on its way across the gap.
+struct Parcel {
+  from: String,
+  released: Float,
+  arrives: Float,
+}
+
+// What can be measured of a neuron and one synapse on it.
+struct Reading {
+  volts: Float,
+  glutamate: Float,
+  synapse: Synapse,
+}
+
+// `glutamate` and `gaba` are the receptors each holds open, `synapses` has for each neuron whose pulses come in the
+// synapse where they do, and `axon` leads to the neurons its own pulses go to.
+actor Neuron [pinned: true] {
+  state volts: Float = REST;
+  state fired: Float = NEVER;
+  state glutamate: Float = 0.0;
+  state gaba: Float = 0.0;
+  state synapses: Map<String, Synapse> = [:];
+  state crossing: List<Parcel> = [];
+  state axon: List<Actor<Neuron>> = [];
+  state dopamine: Float = 1.0;
+  state serotonin: Float = 1.0;
+  state working: Bool = true;
+
+  on Reach(next: Actor<Neuron>) {
+    axon.append(next);
+  }
+
+  on Connect(from: String, synapse: Synapse) {
+    synapses[from] = synapse;
+  }
+
+  on Push(by: Float) {
+    volts += by;
+  }
+
+  on Bathe(with_dopamine: Float, with_serotonin: Float) {
+    dopamine = with_dopamine;
+    serotonin = with_serotonin;
+  }
+
+  on Silence(silent: Bool) {
+    working = !silent;
+  }
+
+  on Pulse(from: String, now: Float) {
+    if (synapses[from].kind == Electrical) {
+      volts += JOLT * synapses[from].strength;
+    } else {
+      let released = synapses[from].release(now);
+      crossing.append(Parcel(from, released, now + CROSSING));
+    }
+  }
+
+  // One step of time; whether the neuron fired in it.
+  on Tick(now: Float) -> Bool {
+    // What has crossed binds to the receptors.
+    var landed = 0;
+    while (landed < len(crossing) && crossing[landed].arrives < now + TICK / 2.0) {
+      let parcel = crossing[landed];
+      let opened = RECEPTORS * synapses[parcel.from].strength * parcel.released;
+      if (synapses[parcel.from].kind == Excitatory) {
+        glutamate += opened;
+      } else {
+        gaba += opened * serotonin;
+      }
+      synapses[parcel.from].arrive(now, fired, dopamine);
+      landed += 1;
+    }
+    crossing = slice(crossing, landed, len(crossing));
+    // All of it is added up in one voltage, and the transmitter is taken back.
+    volts += TICK * ((REST - volts) / LEAK + glutamate * (GLUTAMATE_PULLS - volts) + gaba * (GABA_PULLS - volts));
+    glutamate -= TICK * glutamate / GLUTAMATE_STAYS;
+    gaba -= TICK * gaba / GABA_STAYS;
+    if (!working || volts < THRESHOLD || now - fired < SILENT) {
+      return false;
+    }
+    volts = RESET;
+    fired = now;
+    for from in keys(synapses) {
+      synapses[from].next_fires(now, dopamine);
+    }
+    for next in axon {
+      next ! Pulse(self.key, now);
+    }
+    return true;
+  }
+
+  on Measure(from: String, now: Float) -> Reading {
+    return Reading(volts, glutamate, synapses[from].at(now));
+  }
+}
+
+struct Brain {
+  name: String,
+  neurons: List<Actor<Neuron>>,
+  steps: Int,
+}
+
+def Brain.new(name: String) -> Brain {
+  return Brain(name, [], 0);
+}
+
+def Brain.now(b: Brain) -> Float {
+  return float(b.steps) * TICK;
+}
+
+def Brain.grow(inout b: Brain, name: String) -> Actor<Neuron> with actor_io {
+  let neuron = Neuron(b.name + "/" + name);
+  assert(!is_active(neuron), "there is a neuron " + neuron.key + " already");
+  b.neurons.append(neuron);
+  return neuron;
+}
+
+def connect(from: Actor<Neuron>, to: Actor<Neuron>, kind: Kind, strength: Float) with actor_io {
+  from ! Reach(to);
+  to ! Connect(from.key, Synapse.new(kind, strength));
+}
+
+def Brain.bathe(b: Brain, dopamine: Float, serotonin: Float) with actor_io {
+  for neuron in b.neurons {
+    neuron ! Bathe(dopamine, serotonin);
+  }
+}
+
+// One step of time; whether each neuron fired in it. A neuron answers after it has sent its pulses, so they are all
+// with their receivers before the next step starts.
+def Brain.tick(inout b: Brain) -> List<Bool> with actor_io {
+  let now = b.now();
+  b.steps += 1;
+  let answers = collect(b.neurons, fn(neuron) => neuron ? Tick(now));
+  return collect(answers, fn(answer) => await answer);
+}
+
+// Lets time pass; how often each neuron fired.
+def Brain.run(inout b: Brain, ms: Float) -> List<Int> with actor_io {
+  var pulses = collect(b.neurons, fn(_) => 0);
+  for _ in 0 .. round(ms / TICK) {
+    let fired = b.tick();
+    for i in 0 .. len(fired) {
+      pulses[i] += int(fired[i]);
+    }
+  }
+  return pulses;
+}
