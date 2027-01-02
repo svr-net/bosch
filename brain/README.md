@@ -14,17 +14,17 @@ docker run --rm synaptic-validator
 It takes about a minute and a half, prints a line for each way, and ends with status 1 when one of them fails:
 
 ```
-synaptic 14.6.0
-ok      compiled                             3 s
-ok      messages in another order            3 s
-ok      messages in a third order            3 s
-ok      WebAssembly                          3 s
-ok      on 4 threads                         9 s
-ok      interpreted                         41 s
-ok      killed and resumed                  90 s  killed 8 times
+synaptic 14.7.0
+ok      WebAssembly                          4 s
+ok      compiled                             4 s
+ok      messages in a third order            4 s
+ok      messages in another order            4 s
+ok      on 4 threads                         6 s
+ok      interpreted                         34 s
+ok      killed and resumed                  93 s  killed 8 times
 ```
 
-Another release: `--build-arg SYNAPTIC=14.5.0`. One that is not released yet: make its tarball with
+Another release: `--build-arg SYNAPTIC=14.6.0`. One that is not released yet: make its tarball with
 `docker build --target dist -o out .` in the Synaptic repository, and add `--build-context release=<path to>/out` here.
 
 ## What is tested, and by what

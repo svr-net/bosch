@@ -1,4 +1,4 @@
-ARG SYNAPTIC=14.6.0
+ARG SYNAPTIC=14.7.0
 
 # The Synaptic to validate. One that is not released yet: --build-context release=<folder with its tarball>
 FROM scratch AS release
